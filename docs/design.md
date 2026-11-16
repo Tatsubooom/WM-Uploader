@@ -220,7 +220,7 @@ type DeviceProfile struct {
 ## 9. マイルストーン（改訂版）
 
 0. ~~**M0** 実験 T2a~~ 済: MP3 は 44.1kHz のみ
-1. **M1** Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 が **正しい速さで** 再生できること（T2, T3）。44.1kHz と 48kHz の両方で確認
+1. **M1**（実装済み。実機での確認待ち: T2, T3）Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 が **正しい速さで** 再生できること（T2, T3）。44.1kHz と 48kHz の両方で確認
 2. **M2** ジャケット: 方式A を実装 → T4。駄目なら方式B を試す
 3. **M3** ロスレス: LPCM を実装 → T5。結果に応じて既定の `LosslessMode` を決める。AAC の包み（T6）もここで
 4. **M4** プレイリスト、タグ編集、まとめての操作

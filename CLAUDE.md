@@ -38,5 +38,12 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - **MP3は44.1kHzだけが正しく再生される（実機で確認済み）。** 48kHzは遅く低く鳴り、fileProps[3]を書き換えても直らない。44.1kHz以外は必ず変換してから転送する。
 - 実機の現在の状態: 曲ID 1 は44.1kHz/CBR256に差し替えた検証用のOMA。元の状態は `backup/walkman_20261116_212053/` にある。
 
+## 実装状況
+- `cmd/wmcli`: devices / ls / add / rm / backup / backups / restore。`go build -o build/bin/wmcli.exe ./cmd/wmcli`
+- `internal/omg`: DB の読み書き（JSymphonic が書いた実機 DB と、決定的に作れる 11 ファイルはバイト単位で一致）
+- `internal/oma`: ea3 タグ・EA3 ヘッダ・MP3 解析。`internal/media`: ffprobe/ffmpeg。`internal/device`: 検出・バックアップ・復元。`internal/core`: 転送・削除
+- バックアップは `%LOCALAPPDATA%\WM-Uploaderackup\<ボリュームシリアル>\`（OMA はプールして重複コピーしない）
+- 既存 DB の `00GTRLST` SYSB の値は引き継ぐ（JSymphonic の符号バグで 0xD1010100 になっている。新規は 0xD0000000）
+
 ## 注意
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。

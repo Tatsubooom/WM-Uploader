@@ -1,0 +1,166 @@
+package omg
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Protection values stored in 04CNTINF and the OMA EA3 header.
+const (
+	ProtectNone         uint16 = 0xFFFF
+	ProtectEncryptedMP3 uint16 = 0xFFFE
+	ProtectLSI          uint16 = 0x0001
+)
+
+// MaxTrackID is the largest usable track ID (16-bit).
+const MaxTrackID = 0xFFFF
+
+// Track is one entry of 04CNTINF plus the fields needed to build the trees.
+type Track struct {
+	ID       int
+	Title    string
+	Artist   string
+	Album    string
+	Genre    string
+	TrackNo  int // from the OMA ea3 tag (OMG_TRACK); not stored in 04CNTINF
+	LengthMs uint32
+	Protect  uint16
+	Props    [4]byte // codec + params, see spec §4.2
+}
+
+// DB is the in-memory model of an OMGAUDIO database.
+type DB struct {
+	Tracks map[int]*Track
+	// SysbAux is the SYSB class header word of 00GTRLST.DAT. It is preserved from the
+	// existing DB (JSymphonic writes 0xD1010100 because of a sign bug; Sony's value is
+	// 0xD0000000). Zero means "use the default".
+	SysbAux uint32
+}
+
+// DefaultSysbAux is the SYSB header word written for a fresh database.
+const DefaultSysbAux = 0xD0000000
+
+// NewDB returns an empty database.
+func NewDB() *DB { return &DB{Tracks: map[int]*Track{}} }
+
+// MaxID returns the largest track ID in use (0 if empty).
+func (db *DB) MaxID() int {
+	m := 0
+	for id := range db.Tracks {
+		if id > m {
+			m = id
+		}
+	}
+	return m
+}
+
+// FreeID returns the smallest unused track ID.
+func (db *DB) FreeID() (int, error) {
+	for id := 1; id <= MaxTrackID; id++ {
+		if _, ok := db.Tracks[id]; !ok {
+			return id, nil
+		}
+	}
+	return 0, fmt.Errorf("omg: no free track ID")
+}
+
+// SortedTracks returns the tracks ordered by ID.
+func (db *DB) SortedTracks() []*Track {
+	ts := make([]*Track, 0, len(db.Tracks))
+	for _, t := range db.Tracks {
+		ts = append(ts, t)
+	}
+	sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
+	return ts
+}
+
+// OMAPath returns the path of the OMA file for a track ID, relative to OMGAUDIO.
+func OMAPath(id int) string {
+	return filepath.Join(fmt.Sprintf("10F%02X", id>>8), fmt.Sprintf("1%07X.OMA", id))
+}
+
+// Display names used for groups whose key is empty.
+const (
+	UnknownArtist = "Unknown Artist"
+	UnknownAlbum  = "Unknown Album"
+	UnknownGenre  = "Unknown Genre"
+)
+
+func orUnknown(s, def string) string {
+	if strings.TrimSpace(s) == "" {
+		return def
+	}
+	return s
+}
+
+func (t *Track) artistName() string { return orUnknown(t.Artist, UnknownArtist) }
+func (t *Track) albumName() string  { return orUnknown(t.Album, UnknownAlbum) }
+func (t *Track) genreName() string  { return orUnknown(t.Genre, UnknownGenre) }
+
+// collation key: case-insensitive, then exact as tie-breaker.
+func less(a, b string) int {
+	la, lb := strings.ToLower(a), strings.ToLower(b)
+	if la != lb {
+		if la < lb {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+type cmpFn func(a, b *Track) int
+
+func byKeys(keys ...func(*Track) string) cmpFn {
+	return func(a, b *Track) int {
+		for _, k := range keys {
+			if c := less(k(a), k(b)); c != 0 {
+				return c
+			}
+		}
+		return 0
+	}
+}
+
+func thenTrackNo(c cmpFn) cmpFn {
+	return func(a, b *Track) int {
+		if r := c(a, b); r != 0 {
+			return r
+		}
+		if a.TrackNo != b.TrackNo {
+			// tracks without a number go last
+			an, bn := a.TrackNo, b.TrackNo
+			if an == 0 {
+				an = 1 << 30
+			}
+			if bn == 0 {
+				bn = 1 << 30
+			}
+			if an < bn {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	}
+}
+
+func thenTitleID(c cmpFn) cmpFn {
+	return func(a, b *Track) int {
+		if r := c(a, b); r != 0 {
+			return r
+		}
+		if r := less(a.Title, b.Title); r != 0 {
+			return r
+		}
+		return a.ID - b.ID
+	}
+}
+
+func sortTracks(ts []*Track, c cmpFn) []*Track {
+	out := append([]*Track(nil), ts...)
+	sort.SliceStable(out, func(i, j int) bool { return c(out[i], out[j]) < 0 })
+	return out
+}

@@ -324,3 +324,15 @@ SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*
   3. `\OMGAUDIO\20Pcc` を作り、元の JPEG を **加工せずにコピー**する
   4. グループのプロパティに `"%03d%03d;20Pcc\1GssssXX.JPG"`（幅・高さ・相対パス）を設定する
 - PIC0 と PICP のどちらに書くかは未確定。実験で決める（PIC0 のみ / PICP のみ / 両方）。
+
+### T4 方式B（初回）: 表示されず
+- `PIC0` だけ、`PICP` だけ、両方（値は `"WWWHHH;20Pcc\1GssssP0.JPG"` 1つ）の3パターンとも表示されなかった。
+
+### 正しい形式（georgewoodall82/jsymphonic PR #2。NW-A808 の実機で表示を確認済み）
+- **OMA:** GEOB の MIME は `image/jpeg`、説明は **`OMG_FENCA1`**、中身は **200×200 のベースライン JPEG**。説明 `OMG_FTHBL` は別用途。
+- **アルバムのサムネイル:** 1アルバムにつき3枚（200/96/32px）
+  - `PICP = "200200;20Pxx\??iiiiP0.JPG"`
+  - `PIC0 = "096096;20Pxx\??iiii01.JPG|032032;20Pxx\??iiii02.JPG"`
+  - `??` はツリー番号を文字にしたもの（A80x の tree 36 なら `JM`。tree 01 なら SonicStage のパス生成は `1G` のまま）。
+- 参考: lvmxn/walkman-research（MIT）の日本向け S 系のダンプでは、`PICP`/`PIC0` は空だった。
+- 実験（2026-11-17）: 曲1と2は OMA の `OMG_FENCA1` だけ、曲3と4は `OMG_FENCA1` と `20P` の3サイズ・`PICP`/`PIC0`。

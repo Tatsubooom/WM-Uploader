@@ -264,42 +264,6 @@ func (l *Library) Remove(ids []int) error {
 	return errors.Join(errs...)
 }
 
-// SetArtwork embeds (or with nil removes) a cover JPEG in the OMA file of a track
-// (artwork method A: GEOB "OMG_FTHBL" in the ea3 tag). The DB is not changed.
-func (l *Library) SetArtwork(id int, jpeg []byte) error {
-	if _, ok := l.DB.Tracks[id]; !ok {
-		return fmt.Errorf("曲ID %d はありません", id)
-	}
-	p := filepath.Join(l.Dev.OMG(), omg.OMAPath(id))
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return err
-	}
-	f, err := oma.Parse(b)
-	if err != nil {
-		return err
-	}
-	nb, err := oma.ReplaceTag(b, oma.WithThumbnail(f.Frames, jpeg))
-	if err != nil {
-		return err
-	}
-	return writeAtomic(p, nb)
-}
-
-// Artwork returns the embedded cover JPEG of a track, or nil.
-func (l *Library) Artwork(id int) ([]byte, error) {
-	f, err := readOMAHeader(filepath.Join(l.Dev.OMG(), omg.OMAPath(id)))
-	if err != nil {
-		return nil, err
-	}
-	for _, fr := range f.Frames {
-		if oma.IsThumbnail(fr) {
-			return oma.GEOBData(fr.Body), nil
-		}
-	}
-	return nil, nil
-}
-
 // TagEdit holds the fields to change; nil fields are left as they are.
 type TagEdit struct {
 	Title, Artist, Album, Genre *string
@@ -365,45 +329,4 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 		t.Genre = trunc(*e.Genre)
 	}
 	return nil
-}
-
-// PicField selects which 03GINF01 frame(s) receive the picture reference (method B).
-type PicField int
-
-const (
-	PicBoth PicField = iota
-	PicPIC0
-	PicPICP
-)
-
-// SetAlbumArtB stores a cover for the album of track id using artwork method B (spec §5.2):
-// the JPEG is written to \OMGAUDIO\20Pcc\1GssssP0.JPG and the album group record gets
-// "WWWHHH;20Pcc\1GssssP0.JPG" in PIC0 / PICP. Call Commit afterwards.
-func (l *Library) SetAlbumArtB(id int, jpeg []byte, w, h int, field PicField) (string, error) {
-	t, ok := l.DB.Tracks[id]
-	if !ok {
-		return "", fmt.Errorf("曲ID %d はありません", id)
-	}
-	if w > 999 || h > 999 {
-		return "", fmt.Errorf("画像は 999x999 以下にしてください")
-	}
-	rel := fmt.Sprintf(`20P%02X\1G%04XP0.JPG`, id&0x1F, id)
-	if err := writeAtomic(filepath.Join(l.Dev.OMG(), filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))), jpeg); err != nil {
-		return "", err
-	}
-	val := fmt.Sprintf("%03d%03d;%s", w, h, rel)
-	p := omg.GroupPics{}
-	switch field {
-	case PicBoth:
-		p.PIC0, p.PICP = val, val
-	case PicPIC0:
-		p.PIC0 = val
-	case PicPICP:
-		p.PICP = val
-	}
-	if l.DB.AlbumPics == nil {
-		l.DB.AlbumPics = map[string]omg.GroupPics{}
-	}
-	l.DB.AlbumPics[t.AlbumKey()] = p
-	return val, nil
 }

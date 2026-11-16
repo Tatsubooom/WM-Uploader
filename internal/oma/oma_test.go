@@ -149,7 +149,7 @@ func TestThumbnailRoundTrip(t *testing.T) {
 	audio := append(append([]byte(nil), base...), 0xFF, 0xFB, 0x54, 0x64) // header + fake audio bytes
 	jpg := bytes.Repeat([]byte{0xFF, 0xD8, 1, 2, 3}, 20000)               // 100 KB payload
 	f0, _ := Parse(audio)
-	b, err := ReplaceTag(audio, WithThumbnail(f0.Frames, jpg))
+	b, err := ReplaceTag(audio, WithCover(f0.Frames, jpg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,9 +162,9 @@ func TestThumbnailRoundTrip(t *testing.T) {
 	}
 	n := 0
 	for _, fr := range f.Frames {
-		if IsThumbnail(fr) {
+		if IsCover(fr) {
 			n++
-			if GEOBDesc(fr.Body) != ThumbnailDesc || !bytes.Equal(GEOBData(fr.Body), jpg) {
+			if GEOBDesc(fr.Body) != CoverDesc || !bytes.Equal(GEOBData(fr.Body), jpg) {
 				t.Errorf("desc=%q data len=%d", GEOBDesc(fr.Body), len(GEOBData(fr.Body)))
 			}
 			if !bytes.HasPrefix(fr.Body, append([]byte{2}, "image/jpeg\x00\x00\x00O"...)) {
@@ -176,9 +176,9 @@ func TestThumbnailRoundTrip(t *testing.T) {
 		t.Errorf("thumbnails=%d title=%q", n, f.Text("TIT2"))
 	}
 	// replacing again keeps exactly one; removing drops it
-	b2, _ := ReplaceTag(b, WithThumbnail(f.Frames, []byte{1}))
+	b2, _ := ReplaceTag(b, WithCover(f.Frames, []byte{1}))
 	f2, _ := Parse(b2)
-	b3, _ := ReplaceTag(b2, WithThumbnail(f2.Frames, nil))
+	b3, _ := ReplaceTag(b2, WithCover(f2.Frames, nil))
 	f3, _ := Parse(b3)
 	if len(f2.Frames) != len(f.Frames) || len(f3.Frames) != len(f.Frames)-1 {
 		t.Errorf("frames: %d %d %d", len(f.Frames), len(f2.Frames), len(f3.Frames))

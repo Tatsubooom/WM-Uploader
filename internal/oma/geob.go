@@ -1,10 +1,19 @@
 package oma
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
-// ThumbnailDesc is the GEOB description SonicStage uses for embedded cover art
-// (EA3FringeLib.dll matches the first 8 characters "OMG_FTHB"; spec §5.1).
-const ThumbnailDesc = "OMG_FTHBL"
+// CoverDesc is the GEOB description SonicStage uses for the cover embedded in each OMA file:
+// a 200x200 baseline JPEG (spec §5.1; confirmed by an NW-A808 fix in a JSymphonic fork).
+const CoverDesc = "OMG_FENCA1"
+
+// CoverSize is the width/height of the embedded cover.
+const CoverSize = 200
+
+// legacyThumbDesc is what our first, unsuccessful experiment wrote; such frames are removed.
+const legacyThumbDesc = "OMG_FTHBL"
 
 // GEOBFrame builds an ID3v2.3 GEOB frame with UTF-16BE strings (encoding 2):
 // enc | mime\0 | filename\0\0 | description\0\0 | data
@@ -21,9 +30,9 @@ func GEOBFrame(mime, filename, desc string, data []byte) Frame {
 	return Frame{ID: "GEOB", Body: b.Bytes()}
 }
 
-// ThumbnailFrame wraps a JPEG as an OMG_FTHBL GEOB frame (artwork method A).
-func ThumbnailFrame(jpeg []byte) Frame {
-	return GEOBFrame("image/jpeg", "", ThumbnailDesc, jpeg)
+// CoverFrame wraps a JPEG as the OMG_FENCA1 GEOB frame.
+func CoverFrame(jpeg []byte) Frame {
+	return GEOBFrame("image/jpeg", "", CoverDesc, jpeg)
 }
 
 // GEOBDesc returns the description of a GEOB frame body, or "" if it cannot be parsed.
@@ -54,21 +63,25 @@ func GEOBDesc(body []byte) string {
 	return decodeText(append([]byte{2}, u...))
 }
 
-// IsThumbnail reports whether f is an embedded cover frame.
-func IsThumbnail(f Frame) bool {
-	return f.ID == "GEOB" && len(GEOBDesc(f.Body)) >= 8 && GEOBDesc(f.Body)[:8] == ThumbnailDesc[:8]
+// IsCover reports whether f is an embedded cover frame (OMG_FENCA*, or our legacy OMG_FTHBL).
+func IsCover(f Frame) bool {
+	if f.ID != "GEOB" {
+		return false
+	}
+	d := GEOBDesc(f.Body)
+	return strings.HasPrefix(d, "OMG_FENCA") || d == legacyThumbDesc
 }
 
-// WithThumbnail returns frames with any existing thumbnail replaced by jpeg (nil removes it).
-func WithThumbnail(frames []Frame, jpeg []byte) []Frame {
+// WithCover returns frames with any existing cover replaced by jpeg (nil removes it).
+func WithCover(frames []Frame, jpeg []byte) []Frame {
 	out := make([]Frame, 0, len(frames)+1)
 	for _, f := range frames {
-		if !IsThumbnail(f) {
+		if !IsCover(f) {
 			out = append(out, f)
 		}
 	}
 	if jpeg != nil {
-		out = append(out, ThumbnailFrame(jpeg))
+		out = append(out, CoverFrame(jpeg))
 	}
 	return out
 }

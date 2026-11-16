@@ -23,7 +23,8 @@ const usage = `wmcli - NW-S706F 転送ツール
 使い方:
   wmcli devices                       接続中の Walkman を一覧表示
   wmcli ls      [-d D:]               曲の一覧
-  wmcli add     [-d D:] [-n] FILE...  曲を転送（-n: 何もせず予定だけ表示）
+  wmcli add     [-d D:] [-n] [-artist A] FILE...  曲を転送（-n: 予定だけ表示）
+                アーティスト名は全角6/半角12文字まで。省略すると Unknown
   wmcli rm      [-d D:] ID...         曲を削除
   wmcli set     [-d D:] [-title T] [-artist A] [-album B] [-genre G] ID  タグを変更
   wmcli art     [-d D:] [-size N] ID IMAGE  ジャケットを埋め込む（-rm でID のジャケットを削除）
@@ -48,6 +49,8 @@ func main() {
 	size := fs.Int("size", artwork.DefaultSize, "ジャケットの一辺 (px)")
 	quality := fs.Int("q", 90, "ジャケットの JPEG 品質")
 	rmArt := fs.Bool("rm", false, "art: ジャケットを削除")
+	artMode := fs.String("mode", "a", "art: a=OMA に埋め込み, b=20P フォルダ + 03GINF01")
+	artField := fs.String("field", "both", "art -mode b: pic0 / picp / both")
 	var edit core.TagEdit
 	strFlag := func(name string, dst **string) {
 		fs.Func(name, name+" を変更", func(v string) error { *dst = &v; return nil })
@@ -65,13 +68,18 @@ func main() {
 	case "ls":
 		err = withDevice(*drive, cmdLs)
 	case "add":
-		err = withDevice(*drive, func(d *device.Device) error { return cmdAdd(d, fs.Args(), *dry, *kbps) })
+		err = withDevice(*drive, func(d *device.Device) error { return cmdAdd(d, fs.Args(), *dry, *kbps, edit.Artist) })
 	case "rm":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdRm(d, fs.Args()) })
 	case "set":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdSet(d, fs.Args(), edit) })
 	case "art":
-		err = withDevice(*drive, func(d *device.Device) error { return cmdArt(d, fs.Args(), *size, *quality, *rmArt) })
+		err = withDevice(*drive, func(d *device.Device) error {
+			if *artMode == "b" {
+				return cmdArtB(d, fs.Args(), *size, *quality, *artField)
+			}
+			return cmdArt(d, fs.Args(), *size, *quality, *rmArt)
+		})
 	case "backup":
 		err = withDevice(*drive, func(d *device.Device) error { _, err := backup(d); return err })
 	case "backups":
@@ -177,7 +185,14 @@ func expandArgs(args []string) ([]string, error) {
 	return out, nil
 }
 
-func cmdAdd(d *device.Device, args []string, dry bool, kbps int) error {
+func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *string) error {
+	artist := ""
+	if artistFlag != nil {
+		artist = *artistFlag
+	}
+	if _, err := core.NormalizeArtist(artist); err != nil {
+		return err
+	}
 	if err := media.Available(); err != nil {
 		return err
 	}
@@ -198,7 +213,7 @@ func cmdAdd(d *device.Device, args []string, dry bool, kbps int) error {
 		}
 	}
 	ctx := context.Background()
-	results := lib.Add(ctx, files, core.AddOptions{TranscodeKbps: kbps, DryRun: dry}, func(r core.AddResult) {
+	results := lib.Add(ctx, files, core.AddOptions{TranscodeKbps: kbps, DryRun: dry, Artist: artist}, func(r core.AddResult) {
 		if r.Err != nil {
 			fmt.Printf("  失敗  %s: %v\n", filepath.Base(r.Src), r.Err)
 			return
@@ -349,5 +364,41 @@ func cmdSet(d *device.Device, args []string, e core.TagEdit) error {
 	}
 	t := lib.DB.Tracks[id]
 	fmt.Printf("#%d: %s / %s / %s / %s\n", id, t.Title, t.Artist, t.Album, t.Genre)
+	return nil
+}
+
+func cmdArtB(d *device.Device, args []string, size, quality int, field string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("使い方: wmcli art -mode b [-field pic0|picp|both] [-size N] ID IMAGE")
+	}
+	f := map[string]core.PicField{"both": core.PicBoth, "pic0": core.PicPIC0, "picp": core.PicPICP}
+	pf, ok := f[strings.ToLower(field)]
+	if !ok {
+		return fmt.Errorf("-field は pic0 / picp / both のいずれかです")
+	}
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		return fmt.Errorf("曲ID が不正です: %s", args[0])
+	}
+	jpg, err := artwork.PrepareFile(args[1], size, quality)
+	if err != nil {
+		return err
+	}
+	lib, err := core.Open(d)
+	if err != nil {
+		return err
+	}
+	if _, err := backup(d); err != nil {
+		return err
+	}
+	val, err := lib.SetAlbumArtB(id, jpg, size, size, pf)
+	if err != nil {
+		return err
+	}
+	if err := lib.Commit(); err != nil {
+		return err
+	}
+	t := lib.DB.Tracks[id]
+	fmt.Printf("アルバム %q (%s) に %s = %q を設定しました\n", t.Album, t.Artist, field, val)
 	return nil
 }

@@ -72,6 +72,7 @@ func (l *Library) Commit() error {
 type AddOptions struct {
 	TranscodeKbps int    // bitrate used when conversion is needed (default 320)
 	TempDir       string // for ffmpeg output
+	Artist        string // artist for every added file; "" means Unknown. The file's own tag is not used.
 	DryRun        bool
 }
 
@@ -103,6 +104,19 @@ func (l *Library) Add(ctx context.Context, srcs []string, opt AddOptions, progre
 	if opt.TranscodeKbps == 0 {
 		opt.TranscodeKbps = 320
 	}
+	artist, err := NormalizeArtist(opt.Artist)
+	if err != nil {
+		var rs []AddResult
+		for _, s := range srcs {
+			r := AddResult{Src: s, Err: err}
+			rs = append(rs, r)
+			if progress != nil {
+				progress(r)
+			}
+		}
+		return rs
+	}
+	opt.Artist = artist
 	var results []AddResult
 	for _, src := range srcs {
 		r := l.addOne(ctx, src, opt)
@@ -154,7 +168,7 @@ func (l *Library) addOne(ctx context.Context, src string, opt AddOptions) (r Add
 
 	meta := oma.Meta{
 		Title:       in.Tag("title"),
-		Artist:      in.Tag("artist", "album_artist", "albumartist"),
+		Artist:      opt.Artist,
 		Album:       in.Tag("album"),
 		Genre:       in.Tag("genre"),
 		TrackNo:     in.TrackNo(),
@@ -298,6 +312,13 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 	if !ok {
 		return fmt.Errorf("曲ID %d はありません", id)
 	}
+	if e.Artist != nil {
+		a, err := NormalizeArtist(*e.Artist)
+		if err != nil {
+			return err
+		}
+		e.Artist = &a
+	}
 	p := filepath.Join(l.Dev.OMG(), omg.OMAPath(id))
 	b, err := os.ReadFile(p)
 	if err != nil {
@@ -344,4 +365,45 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 		t.Genre = trunc(*e.Genre)
 	}
 	return nil
+}
+
+// PicField selects which 03GINF01 frame(s) receive the picture reference (method B).
+type PicField int
+
+const (
+	PicBoth PicField = iota
+	PicPIC0
+	PicPICP
+)
+
+// SetAlbumArtB stores a cover for the album of track id using artwork method B (spec §5.2):
+// the JPEG is written to \OMGAUDIO\20Pcc\1GssssP0.JPG and the album group record gets
+// "WWWHHH;20Pcc\1GssssP0.JPG" in PIC0 / PICP. Call Commit afterwards.
+func (l *Library) SetAlbumArtB(id int, jpeg []byte, w, h int, field PicField) (string, error) {
+	t, ok := l.DB.Tracks[id]
+	if !ok {
+		return "", fmt.Errorf("曲ID %d はありません", id)
+	}
+	if w > 999 || h > 999 {
+		return "", fmt.Errorf("画像は 999x999 以下にしてください")
+	}
+	rel := fmt.Sprintf(`20P%02X\1G%04XP0.JPG`, id&0x1F, id)
+	if err := writeAtomic(filepath.Join(l.Dev.OMG(), filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))), jpeg); err != nil {
+		return "", err
+	}
+	val := fmt.Sprintf("%03d%03d;%s", w, h, rel)
+	p := omg.GroupPics{}
+	switch field {
+	case PicBoth:
+		p.PIC0, p.PICP = val, val
+	case PicPIC0:
+		p.PIC0 = val
+	case PicPICP:
+		p.PICP = val
+	}
+	if l.DB.AlbumPics == nil {
+		l.DB.AlbumPics = map[string]omg.GroupPics{}
+	}
+	l.DB.AlbumPics[t.AlbumKey()] = p
+	return val, nil
 }

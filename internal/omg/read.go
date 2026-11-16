@@ -61,5 +61,38 @@ func Read(dir string) (*DB, error) {
 		}
 		db.Tracks[tr.ID] = tr
 	}
+	readAlbumPics(dir, db)
 	return db, nil
+}
+
+// readAlbumPics loads PICP / PIC0 from 03GINF01.DAT (missing or malformed files are ignored).
+func readAlbumPics(dir string, db *DB) {
+	b, err := ReadFile(dir, ginfFile(0x01))
+	if err != nil {
+		return
+	}
+	t, err := ParseTable(b)
+	if err != nil || t.Class("GPFB") == nil {
+		return
+	}
+	for _, e := range t.Class("GPFB").Elements {
+		_, frames := decodeRecord(e)
+		var album, artist string
+		var p GroupPics
+		for _, f := range frames {
+			switch f.ID {
+			case "TIT2":
+				album = f.Text
+			case "TPE1":
+				artist = f.Text
+			case "PICP":
+				p.PICP = f.Text
+			case "PIC0":
+				p.PIC0 = f.Text
+			}
+		}
+		if p != (GroupPics{}) {
+			db.AlbumPics[AlbumKey(artist, album)] = p
+		}
+	}
 }

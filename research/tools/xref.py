@@ -78,11 +78,28 @@ def refs(targets, before, after):
                 dis(site - before * 4, before + after)
 
 
+def calls(target, before, after):
+    """find E8 rel32 calls to target VA"""
+    for s in text_sections():
+        start = s.PointerToRawData
+        blob = data[start:start + s.SizeOfRawData]
+        for i in range(len(blob) - 5):
+            if blob[i] != 0xE8:
+                continue
+            site = off2va(start + i)
+            rel = struct.unpack_from("<i", blob, i + 1)[0]
+            if (site + 5 + rel) & 0xFFFFFFFF == target:
+                print(f"\n==== call {target:#x} at {site:#x}")
+                dis(site - before * 4, before + after)
+
+
 cmd = sys.argv[2]
 opt = {a.split("=")[0]: int(a.split("=")[1]) for a in sys.argv[3:] if a.startswith("--")}
 if cmd == "refs":
     tg = [off2va(int(x, 16)) for x in sys.argv[3].split(",")]
     refs(tg, opt.get("--before", 30), opt.get("--after", 60))
+elif cmd == "calls":
+    calls(int(sys.argv[3], 16), opt.get("--before", 30), opt.get("--after", 10))
 elif cmd == "dis":
     dis(int(sys.argv[3], 16), int(sys.argv[4]))
 elif cmd == "str":

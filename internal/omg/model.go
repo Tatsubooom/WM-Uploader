@@ -37,13 +37,29 @@ type DB struct {
 	// existing DB (JSymphonic writes 0xD1010100 because of a sign bug; Sony's value is
 	// 0xD0000000). Zero means "use the default".
 	SysbAux uint32
+	// AlbumPics holds the PICP / PIC0 values of album groups (03GINF01), keyed by AlbumKey.
+	AlbumPics map[string]GroupPics
 }
+
+// GroupPics are the picture fields of an album group record in 03GINF01
+// (artwork method B, spec §5.2). Values look like "240240;20P01\1G0001P0.JPG".
+type GroupPics struct {
+	PICP, PIC0 string
+}
+
+// AlbumKey identifies an album group (artist + album, case-insensitive), as used by tree 01.
+func AlbumKey(artist, album string) string {
+	return strings.ToLower(orUnknown(artist, UnknownArtist) + "\x00" + orUnknown(album, UnknownAlbum))
+}
+
+// AlbumKey returns the album group key of the track.
+func (t *Track) AlbumKey() string { return AlbumKey(t.Artist, t.Album) }
 
 // DefaultSysbAux is the SYSB header word written for a fresh database.
 const DefaultSysbAux = 0xD0000000
 
 // NewDB returns an empty database.
-func NewDB() *DB { return &DB{Tracks: map[int]*Track{}} }
+func NewDB() *DB { return &DB{Tracks: map[int]*Track{}, AlbumPics: map[string]GroupPics{}} }
 
 // MaxID returns the largest track ID in use (0 if empty).
 func (db *DB) MaxID() int {
@@ -83,7 +99,7 @@ func OMAPath(id int) string {
 
 // Display names used for groups whose key is empty.
 const (
-	UnknownArtist = "Unknown Artist"
+	UnknownArtist = "Unknown"
 	UnknownAlbum  = "Unknown Album"
 	UnknownGenre  = "Unknown Genre"
 )

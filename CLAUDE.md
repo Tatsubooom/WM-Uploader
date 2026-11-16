@@ -47,3 +47,5 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 
 ## 注意
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。
+- アーティスト名は幅12まで（全角6 / 半角12。実機の再生画面で実測）。`wmcli add -artist` で指定し、省略すると `Unknown`。ファイルのタグにあるアーティスト名は使わない。
+- ジャケット方式A（GEOB）は実機で表示されなかった。方式B（`wmcli art -mode b -field pic0|picp|both`）を実験中。

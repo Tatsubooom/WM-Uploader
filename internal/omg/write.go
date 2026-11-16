@@ -46,7 +46,7 @@ func Generate(db *DB) (map[string][]byte, error) {
 		FileCIDLST: genCIDLST(db),
 	}
 	for _, n := range treeIDs {
-		tree, ginf, err := genTree(n, ts)
+		tree, ginf, err := genTree(n, ts, db.AlbumPics)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +226,7 @@ func groupBy(ts []*Track, key func(*Track) string) []span {
 
 func artistAlbumKey(t *Track) string { return t.artistName() + "\x00" + t.albumName() }
 
-func genTree(n int, ts []*Track) (tree, ginf []byte, err error) {
+func genTree(n int, ts []*Track, pics map[string]GroupPics) (tree, ginf []byte, err error) {
 	var (
 		order  []*Track
 		groups []gplb
@@ -253,9 +253,10 @@ func genTree(n int, ts []*Track) (tree, ginf []byte, err error) {
 		size = 0x310
 		simple(sortTracks(ts, thenTitleID(thenTrackNo(byKeys(artist, album)))), artistAlbumKey, func(s span) []byte {
 			t := s.tracks[0]
+			p := pics[t.AlbumKey()]
 			return encodeRecord(size, recordHeader{Key: totalMs(s.tracks)}, []Frame{
 				{"TIT2", t.albumName()}, {"TPE1", t.artistName()}, {"TCON", t.genreName()},
-				{"TSOP", ""}, {"PICP", ""}, {"PIC0", ""},
+				{"TSOP", ""}, {"PICP", p.PICP}, {"PIC0", p.PIC0},
 			})
 		})
 	case 0x02: // artists

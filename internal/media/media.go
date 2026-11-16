@@ -144,3 +144,13 @@ func Available() error {
 	}
 	return nil
 }
+
+// ExtractCover returns the first attached picture of src as JPEG bytes.
+func ExtractCover(ctx context.Context, src string) ([]byte, error) {
+	out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", src, "-an", "-map", "0:v:0",
+		"-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "-").Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg cover: %w", err)
+	}
+	return out, nil
+}

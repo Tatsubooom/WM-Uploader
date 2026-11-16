@@ -45,6 +45,9 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - バックアップは `%LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\`（OMA はプールして重複コピーしない）
 - 既存 DB の `00GTRLST` SYSB の値は引き継ぐ（JSymphonic の符号バグで 0xD1010100 になっている。新規は 0xD0000000）
 
+- GUI: `gui/`（Wails v2 + React/TS）。`cd gui && wails build` で `gui/build/bin/WM-Uploader.exe` ができる。ドラッグ＆ドロップで転送、ジャケットを自動で探す、曲ごとにタグを編集できる。
+- 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
+
 ## 注意
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。
 - アーティスト名は幅12まで（全角6 / 半角12。実機の再生画面で実測）。`wmcli add -artist` で指定し、省略すると `Unknown`。ファイルのタグにあるアーティスト名は使わない。

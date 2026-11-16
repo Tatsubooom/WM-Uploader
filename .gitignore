@@ -14,3 +14,4 @@ backup/
 *.exe
 node_modules/
 frontend/dist/
+/gui/build/bin/

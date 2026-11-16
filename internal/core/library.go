@@ -179,7 +179,7 @@ func (l *Library) Add(ctx context.Context, srcs []string, opt AddOptions, progre
 	opt.Artist = artist
 	var results []AddResult
 	for _, src := range srcs {
-		r := l.addOne(ctx, src, opt)
+		r := l.addOne(ctx, AddItem{Src: src, Artist: artist}, opt)
 		results = append(results, r)
 		if progress != nil {
 			progress(r)
@@ -188,7 +188,8 @@ func (l *Library) Add(ctx context.Context, srcs []string, opt AddOptions, progre
 	return results
 }
 
-func (l *Library) addOne(ctx context.Context, src string, opt AddOptions) (r AddResult) {
+func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r AddResult) {
+	src := it.Src
 	r.Src = src
 	in, err := media.Probe(ctx, src)
 	if err != nil {
@@ -228,13 +229,22 @@ func (l *Library) addOne(ctx context.Context, src string, opt AddOptions) (r Add
 
 	meta := oma.Meta{
 		Title:       in.Tag("title"),
-		Artist:      opt.Artist,
+		Artist:      it.Artist,
 		Album:       in.Tag("album"),
 		Genre:       in.Tag("genre"),
 		TrackNo:     in.TrackNo(),
 		Year:        in.Year(),
 		Transferred: time.Now(),
 		ContentID:   oma.NewContentID(),
+	}
+	if it.Title != nil {
+		meta.Title = *it.Title
+	}
+	if it.Album != nil {
+		meta.Album = *it.Album
+	}
+	if it.Genre != nil {
+		meta.Genre = *it.Genre
 	}
 	if meta.Title == "" {
 		meta.Title = strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))

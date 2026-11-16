@@ -38,3 +38,16 @@ func volumeInfo(root string) (string, uint32) {
 	}
 	return windows.UTF16ToString(name[:]), serial
 }
+
+// Space returns the free and total bytes of the volume.
+func (d *Device) Space() (free, total uint64) {
+	p, err := windows.UTF16PtrFromString(d.Root)
+	if err != nil {
+		return 0, 0
+	}
+	var avail, tot, totFree uint64
+	if err := windows.GetDiskFreeSpaceEx(p, &avail, &tot, &totFree); err != nil {
+		return 0, 0
+	}
+	return avail, tot
+}

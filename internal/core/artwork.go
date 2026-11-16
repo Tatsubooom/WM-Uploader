@@ -83,22 +83,41 @@ func (l *Library) devPath(rel string) string {
 	return filepath.Join(l.Dev.OMG(), filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/")))
 }
 
+// freeThumbNumber returns a number n such that none of the 20Pxx\JMnnnn*.JPG files exist yet.
+// Thumbnails are never overwritten or deleted while transferring: security software
+// (Trend Micro Apex One) kills processes that rewrite or delete many pictures in a row.
+func (l *Library) freeThumbNumber(start int) int {
+	for n := start; n <= 0xFFFF; n++ {
+		free := true
+		for _, ts := range thumbSizes {
+			if _, err := os.Stat(l.devPath(thumbRel(n, ts.suffix))); err == nil {
+				free = false
+				break
+			}
+		}
+		if free {
+			return n
+		}
+	}
+	return start
+}
+
 // SetAlbumThumbs writes the three album thumbnails for the album of track id and sets
-// PICP / PIC0 of its group. The thumbnails are named after the track ID (stable across rewrites).
+// PICP / PIC0 of its group. Existing files are left untouched (see freeThumbNumber).
 // Call Commit afterwards.
 func (l *Library) SetAlbumThumbs(id int, src []byte) error {
 	t, ok := l.DB.Tracks[id]
 	if !ok {
 		return fmt.Errorf("曲ID %d はありません", id)
 	}
-	l.removeAlbumThumbs(t.AlbumKey())
+	n := l.freeThumbNumber(id)
 	var vals []string
 	for _, ts := range thumbSizes {
 		jpg, err := artwork.Prepare(src, ts.size, jpegQuality)
 		if err != nil {
 			return err
 		}
-		rel := thumbRel(id, ts.suffix)
+		rel := thumbRel(n, ts.suffix)
 		if err := writeAtomic(l.devPath(rel), jpg); err != nil {
 			return err
 		}
@@ -111,25 +130,35 @@ func (l *Library) SetAlbumThumbs(id int, src []byte) error {
 	return nil
 }
 
-// ClearAlbumThumbs removes the thumbnails of the album of track id. Call Commit afterwards.
+// ClearAlbumThumbs unlinks the thumbnails of the album of track id (files are kept). Call Commit afterwards.
 func (l *Library) ClearAlbumThumbs(id int) error {
 	t, ok := l.DB.Tracks[id]
 	if !ok {
 		return fmt.Errorf("曲ID %d はありません", id)
 	}
-	l.removeAlbumThumbs(t.AlbumKey())
+	delete(l.DB.AlbumPics, t.AlbumKey())
 	return nil
 }
 
-func (l *Library) removeAlbumThumbs(key string) {
-	p, ok := l.DB.AlbumPics[key]
-	if !ok {
-		return
-	}
-	for _, v := range strings.Split(p.PICP+"|"+p.PIC0, "|") {
-		if _, rel, ok := strings.Cut(v, ";"); ok {
-			os.Remove(l.devPath(rel))
+// UnusedThumbs lists picture files in 20Pxx folders that no album references.
+func (l *Library) UnusedThumbs() []string {
+	used := map[string]bool{}
+	for _, p := range l.DB.AlbumPics {
+		for _, v := range strings.Split(p.PICP+"|"+p.PIC0, "|") {
+			if _, rel, ok := strings.Cut(v, ";"); ok {
+				used[strings.ToUpper(filepath.Clean(l.devPath(rel)))] = true
+			}
 		}
 	}
-	delete(l.DB.AlbumPics, key)
+	var out []string
+	dirs, _ := filepath.Glob(filepath.Join(l.Dev.OMG(), "20P??"))
+	for _, d := range dirs {
+		files, _ := filepath.Glob(filepath.Join(d, "*.JPG"))
+		for _, f := range files {
+			if !used[strings.ToUpper(filepath.Clean(f))] {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
 }

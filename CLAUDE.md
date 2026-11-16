@@ -48,4 +48,5 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 ## 注意
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。
 - アーティスト名は幅12まで（全角6 / 半角12。実機の再生画面で実測）。`wmcli add -artist` で指定し、省略すると `Unknown`。ファイルのタグにあるアーティスト名は使わない。
-- ジャケット方式A（GEOB）は実機で表示されなかった。方式B（`wmcli art -mode b -field pic0|picp|both`）を実験中。
+- **ジャケット表示に成功（2026-11-17）。** 必要だったのは SonicStage 形式の拡張レイアウト（21ツリー、ツリー36、`A_WM`、マウントログ `AFMNTLOG.DAT`）。JSymphonic 形式だと本体が Simple Mode になり、ジャケットが出ない。画像は OMA の GEOB `OMG_FENCA1`（200px）と `20Pxx\JMiiii{P0,01,02}.JPG`（200/96/32）を ツリー36 の PICP/PIC0 から参照する。
+- Trend Micro Apex One が、`wmcli.exe` による JPG の連続削除を検知してプロセスを止め、exe を隔離した。画像ファイルは消さずに新しい名前で書くこと。

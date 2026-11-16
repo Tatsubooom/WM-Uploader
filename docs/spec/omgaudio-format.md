@@ -350,3 +350,9 @@ SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*
   - コンテンツID（24 バイト、SonicStage と同じ形）を OMA EA3 ヘッダ +8、`05CIDLST`、`A_WM` の3か所でそろえる
   - 最後に `01TREE01` と `04CNTINF`（および 07GTCHLG の対象ツリー）の mtime を2秒単位に丸めて設定し、読み戻した時刻を BCD で `AFMNTLOG`（DTBL、MLBL 1/3/4）と `07GTCHLG` に書く
 - 検証用: `research/tools/omgcheck.py <OMGAUDIO>`
+
+### 結果（2026-11-17）: **ジャケット表示に成功**
+- 拡張レイアウト + マウントログで Simple Mode が解消し、再生画面とアルバム一覧にジャケットが表示された。
+- 表示を確認した構成: OMA の GEOB `OMG_FENCA1`（200×200 ベースライン JPEG）+ ツリー36 のアルバムに `PICP=200200;20Pxx\JMiiiiP0.JPG`、`PIC0=096096;…01.JPG|032032;…02.JPG`（ファイルは3枚とも存在）。
+- どちらか一方だけで足りるかは未検証（曲3・4は OMA 側だけの状態で、表示されるかは未確認）。
+- 注意: Trend Micro Apex One の挙動監視が、`wmcli.exe` による JPG の連続削除で、プロセスの強制終了と実行ファイルの隔離を行った。→ 画像は上書き・削除せず、新しい名前で書く方針にする。

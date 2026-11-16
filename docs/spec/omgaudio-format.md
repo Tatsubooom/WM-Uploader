@@ -209,11 +209,16 @@ Sony が使う TXXX のキー（`AuraPACAPI.dll` の一覧から抜粋）:
 | 0x00 | ATRAC3 | ATRAC のパラメータ |
 | 0x01 | ATRAC3plus | 〃 |
 | 0x02 | AAC | `u16 (0x5000+kbps)`, `ch<<4 \| srIdx` |
-| 0x03 | MP3 | `0x80 CBR / 0x90 VBR`, `mpegVer<<6 \| layer<<4 \| brIdx`, `0x10 stereo / 0x30 mono` |
-| 0x04 | LPCM **[仮説]** | 未確定（§6） |
+| 0x03 | MP3 | `0x80 CBR / 0x90 VBR`, `mpegVer<<6 \| layer<<4 \| brIdx`, **`chMode<<4 \| srIdx`**（下の注） |
+| 0x04 | LPCM | FFmpeg の oma デマルチプレクサは「44.1kHz/16bit/ステレオ/ビッグエンディアン固定」として扱う。パラメータ欄は未確定（§6） |
 | 0x05 | WMA | `u16 (0x4000+kbps)`, `0x44 CBR / 0x45 VBR` |
 
-srIdx の対応: 96k=0, 88.2k=1, 64k=2, 48k=3, 44.1k=4, 32k=5, 24k=6, 22.05k=7, 16k=8, 12k=9, 11.025k=0xA, 8k=0xB
+**MP3 の4バイト目 [実機の症状から推定]:** JSymphonic は常に `0x10`（ステレオ）か `0x30`（モノラル）を書きます。これは MPEG ヘッダの channel mode（0=stereo, 1=joint, 2=dual, 3=mono）を上位4ビットに入れた値と一致します。一方、下位4ビットは常に0です。
+実機に転送された曲は **48kHz（MPEG の srIdx=1）** でした。これが「テンポが遅く、ピッチが低い」状態で再生されました（約8%遅く、約1.5半音低い。44.1/48 の比と一致）。
+→ 下位4ビットは **MPEG の sampling-rate index（MPEG1: 0=44.1k, 1=48k, 2=32k）** と推定します。JSymphonic は 44.1kHz の曲でしか試していなかったため、気づかなかったと考えられます。
+検証には `research/tools/mp3_srfix.py` を使います（実験 T2a）。それまでは、**MP3 は 44.1kHz 以外を転送するときに 44.1kHz へ変換する** ことで確実に回避できます。
+
+AAC の srIdx の対応: 96k=0, 88.2k=1, 64k=2, 48k=3, 44.1k=4, 32k=5, 24k=6, 22.05k=7, 16k=8, 12k=9, 11.025k=0xA, 8k=0xB
 
 MP3 の EA3 固有部分: `u32 lengthMs | u32 frameCount | 00×4`
 AAC の EA3 固有部分: `u32 lengthMs | u32 ? | 00×4`（JSymphonic の近似式は怪しい。**[仮説]**）
@@ -283,7 +288,8 @@ SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*
 
 | # | 項目 | 方法 |
 |---|---|---|
-| T1 | JSymphonic で転送済みの曲が再生できるか | ユーザーに確認 |
+| T1 | JSymphonic で転送済みの曲が再生できるか | **結果: 再生できたが、テンポとピッチが低い**（48kHz の MP3） |
+| T2a | MP3 の fileProps[3] の下位4ビットがサンプリング周波数か | `mp3_srfix.py 1 --apply` で `0x10→0x11` に書き換え、正しい速さで鳴るか |
 | T2 | 自前で書いた DB で MP3 が再生できるか（M1） | Go CLI で書いて実機で確認 |
 | T3 | 日本語タグ、61文字ちょうど、サロゲートペア | 〃 |
 | T4 | GEOB `OMG_FTHBL` のジャケットが表示されるか | §5.3 |

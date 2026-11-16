@@ -12,7 +12,7 @@
 | プレイリスト | 01TREE22/03GINF22 | — |
 | **ジャケット設定** | 埋め込み画像、フォルダ画像、検索結果、ユーザー指定の画像を機器へ書き込む | T4（方式A/B） |
 | **ロスレス対応** | FLAC/ALAC/WAV を受け付け、機器が扱える形式で転送 | T5（LPCM可否） |
-| **検索・ダウンロード** | 曲情報とジャケットの検索、音源の入手 | 入手元（ユーザーに確認中） |
+| **検索・ダウンロード** | 曲情報とジャケットの検索、yt-dlp による音源の入手 | T6（m4a をそのまま包めるか） |
 
 ## 2. 全体構成
 
@@ -100,7 +100,7 @@ SonicStage も JSymphonic も、変更のたびに DB ファイルを全部書�
 
 | 入力 | 条件 | 処理 |
 |---|---|---|
-| MP3 | 32〜320kbps, MPEG1/2 L3 | そのまま包む |
+| MP3 | 32〜320kbps, MPEG1/2 L3 | そのまま包む。fileProps に **サンプリング周波数の番号を正しく入れる**（仕様書 §4.2。T2a が通るまでは、44.1kHz 以外は変換する） |
 | AAC-LC (.m4a/.mp4) | ≤320kbps、DRM なし | ADTS/raw を包む（T6 で確認） |
 | WMA | ≤192kbps、DRM なし | そのまま包む |
 | HE-AAC, Opus, Vorbis, ATRAC など | — | 非可逆の目標形式へ変換 |
@@ -160,9 +160,9 @@ T4 の結果を見て、`DeviceProfile` で A、B、両方のどれを使うか�
 
 UI の流れ: 曲を選ぶ → 候補一覧（タイトル、アーティスト、アルバム、年、ジャケットの小さな画像）→ 決定 → タグとジャケットに反映（PC 側だけでも、機器に書き戻しても可）。
 
-### 6.2 音源の入手元（**未定。ユーザーに確認中**）
+### 6.2 音源の入手元: yt-dlp（決定）
 
-入手元は差し替えられるようにします。
+入手元はインターフェースで差し替えられるようにします。最初の実装は `YtDlpProvider` と `LocalFolderProvider` です。
 
 ```go
 type SourceProvider interface {
@@ -172,9 +172,26 @@ type SourceProvider interface {
 }
 ```
 
-- 最初に作るのは `LocalFolderProvider`（指定したフォルダを監視、検索）だけです。
-- そのほかの入手元は、決まってからこのインターフェースで足します。入手元の利用規約と権利関係が許す範囲で使う前提です。
-- ダウンロードしたファイルは必ず §6.1 のタグ補完を通してから転送キューに入れます。
+#### YtDlpProvider
+
+- **yt-dlp はアプリに同梱しません。** すでに入っている `yt-dlp.exe` を PATH か設定から探して使います（現在 2026.10.26、winget で導入済み）。仕様変更が多いソフトなので、更新はユーザー側（`yt-dlp -U` または winget）に任せます。バージョンは UI に表示します。
+- **検索:** `yt-dlp --flat-playlist -J "ytsearch20:<クエリ>"` を実行し、JSON からタイトル、チャンネル、長さ、サムネイルURLを取り出して一覧にします。
+- **取得:**
+  ```
+  yt-dlp -f "bestaudio[ext=m4a]/bestaudio" --no-playlist
+         -o "<cache>/%(id)s.%(ext)s" --write-info-json
+         --write-thumbnail --convert-thumbnails jpg
+         --newline --progress-template "download:%(progress._percent_str)s"
+  ```
+  - **m4a（AAC-LC、約128kbps）を優先する理由:** 機器が対応している AAC なので、**再エンコードせず OMA に包めます**（T6 次第）。劣化しません。
+  - opus しか取れない場合は、AAC 256kbps に変換します（非可逆から非可逆への変換になるので、UI に表示）。
+  - `--audio-format mp3` などで yt-dlp 側に変換させることはしません。変換はアプリの CodecPolicy（§4.1）にまとめます。
+- **タグ:** `info.json` の `track`、`artist`、`album`、`release_year` を優先します（YouTube Music の自動生成チャンネルなら入っています）。なければ `title` を「アーティスト - 曲名」の形で分解します。そのあと必ず §6.1（MusicBrainz、AcoustID）の照合を通し、ユーザーが候補を確認してから確定します。
+  - 既存の `Music\yt-dlp` フォルダの曲がタイトル「.」で転送された件も、この照合で防ぎます。
+- **ジャケット:** Cover Art Archive で見つかればそれを使います。なければ YouTube のサムネイル（16:9）を正方形に中央クロップして使います（§5）。
+- **ファイル名:** 動画IDだけを使います（`%(id)s`）。日本語や記号によるファイル名の問題を避けるためです。表示名はタグから作ります。
+- **既存のフォルダ:** `C:\Users\<user>\Music\yt-dlp` を `LocalFolderProvider` の既定の監視先にします。
+- ダウンロードしたものの扱い（権利、利用規約）は利用者の責任とし、アプリは個人の所有曲・視聴範囲での利用を前提とします。
 
 ## 7. DeviceProfile
 
@@ -201,12 +218,13 @@ type DeviceProfile struct {
 
 ## 9. マイルストーン（改訂版）
 
-1. **M1** Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 を再生できること（T2, T3）
+0. **M0** 実験 T2a（48kHz の MP3 のピッチ問題）を `research/tools/mp3_srfix.py` で確かめる
+1. **M1** Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 が **正しい速さで** 再生できること（T2, T3）。44.1kHz と 48kHz の両方で確認
 2. **M2** ジャケット: 方式A を実装 → T4。駄目なら方式B を試す
 3. **M3** ロスレス: LPCM を実装 → T5。結果に応じて既定の `LosslessMode` を決める。AAC の包み（T6）もここで
 4. **M4** プレイリスト、タグ編集、まとめての操作
 5. **M5** Wails UI（ライブラリ、転送キュー、ジャケット編集）
-6. **M6** 検索（MusicBrainz、AcoustID、CAA）と SourceProvider（入手元が決まり次第）
+6. **M6** 検索（MusicBrainz、AcoustID、CAA）と YtDlpProvider
 
 ## 10. ライセンス
 

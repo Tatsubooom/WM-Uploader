@@ -20,7 +20,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - Go ＋ Wails（UIはReact/TypeScript）。exe 1つで配布する。
 - FFmpeg で MP3/AAC 320kbps に変換する。
 - 曲情報とジャケットの検索は MusicBrainz API ＋ Cover Art Archive。
-- 「ダウンロード」機能の入手元は未確定（ユーザーに確認すること）。
+- 「ダウンロード」機能の入手元は yt-dlp（ユーザーが導入済みのものを呼び出す。同梱はしない）。
 
 ## マイルストーン
 1. Go CLI: MP3を1曲 OMGAUDIO に書き込み、実機で再生できることを確認する ← 最優先
@@ -35,6 +35,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - ジャケットの候補は2つ。A: OMAのea3にGEOB `OMG_FTHBL`（image/jpeg）を埋め込む。B: `OMGAUDIO\20Pxx\*.JPG` を置き、03GINF01の `PICP`/`PIC0` から参照する。どちらが使えるかは実機テストで決める。
 - ロスレス: ATRAC Advanced Losslessは自前では書けない。SonicStageには `WavPcm_to_OmbPcm`（LPCMをOMAに包む）があるので、この機種がLPCMを再生できるか実機で試す。
 - DBの文字列は1フィールド61 UTF-16コード単位まで。
+- 既知の問題: JSymphonicで転送した48kHzのMP3が遅く低く鳴る。fileProps[3]の下位4ビットがサンプリング周波数の番号と推定し、`research/tools/mp3_srfix.py` で検証する（T2a）。
 
 ## 注意
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。

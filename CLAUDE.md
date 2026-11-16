@@ -1,0 +1,40 @@
+# NW-S706F 転送ソフト（SonicStage代替）
+
+## 目的
+Sony Walkman NW-S706F（2006〜2007年頃のATRAC世代）に、SonicStageを使わず曲を転送するWindows向けデスクトップアプリを作る。
+SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネルドライバが原因で起動不能（0xc0000001）になった。そのため **ドライバ不要・USBマスストレージ経由のみ** で動かすことが絶対条件。
+
+## 判明していること
+- Walkmanは USBマスストレージ として認識される。曲は `OMGAUDIO` フォルダ内のDB＋OMAファイルで管理する。
+- エクスプローラーで直接コピーした音声ファイルは再生されない（公式マニュアルに明記）。必ずDBへの登録が必要。
+- 対応形式: MP3 (32–320kbps VBR), WMA (32–192kbps), AAC (16–320kbps), ATRAC / ATRAC Advanced Lossless。
+- 参照実装は JSymphonic（GPL, Java）。 https://github.com/brianpipa/jsymphonic
+  - NW-S70x は **Generation 7**（profiles dialog の定義: NW-E01x, NW-S60x, NW-S70x, NW-S61x, NW-S71x, NW-A80x）。
+  - Gen7: プレイリスト対応・intelligent features対応・ジャケット対応、**鍵ファイル（DvID.DAT）不要**、MP3は非暗号化。
+  - DB書き込み: `device/sony/nw/DataBaseOmgaudio.java`, `toolBox/DataBaseOmgaudioToolBox.java`
+  - OMAコンテナ化: `title/Oma.java`（ea3タグ）
+  - **ジャケット書き込みは未実装**（`DataBaseOmgaudio.writeCovers()` が `// TODO`）。`Oma.java` のコメントにより、ea3タグ内の GEOB フレームでジャケットを保持する形式の可能性あり。SonicStageで転送したジャケット付きOMAファイルを実機から取り出して解析する必要がある。
+- ライセンス: ファイル形式を理解して自前で書き直すのは可。コードを直接移植する場合はGPLを継承する。
+
+## 技術構成案
+- Go ＋ Wails（UIはReact/TypeScript）。exe 1つで配布する。
+- FFmpeg で MP3/AAC 320kbps に変換する。
+- 曲情報とジャケットの検索は MusicBrainz API ＋ Cover Art Archive。
+- 「ダウンロード」機能の入手元は未確定（ユーザーに確認すること）。
+
+## マイルストーン
+1. Go CLI: MP3を1曲 OMGAUDIO に書き込み、実機で再生できることを確認する ← 最優先
+2. 曲の一覧表示・削除・プレイリスト
+3. ジャケット書き込みの解析と実装
+4. Wails UI、メタデータ・ジャケット検索
+
+## 解析結果（2026-11-16）
+- 仕様: `docs/spec/omgaudio-format.md`、設計: `docs/design.md`、解析ツール: `research/`
+- 実機の初回バックアップ: `backup/walkman_20261116_204839/`（git対象外）。JSymphonicで1曲転送済みの状態。
+- SonicStageのDB書き込み本体は `AuraPACAPI.dll`（`CkoDeviceFormatFrank`）。
+- ジャケットの候補は2つ。A: OMAのea3にGEOB `OMG_FTHBL`（image/jpeg）を埋め込む。B: `OMGAUDIO\20Pxx\*.JPG` を置き、03GINF01の `PICP`/`PIC0` から参照する。どちらが使えるかは実機テストで決める。
+- ロスレス: ATRAC Advanced Losslessは自前では書けない。SonicStageには `WavPcm_to_OmbPcm`（LPCMをOMAに包む）があるので、この機種がLPCMを再生できるか実機で試す。
+- DBの文字列は1フィールド61 UTF-16コード単位まで。
+
+## 注意
+- 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。

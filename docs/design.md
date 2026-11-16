@@ -1,0 +1,214 @@
+# WM-Uploader 設計書
+
+対象: NW-S706F（Gen7）。ドライバ不要で、USBマスストレージへのファイル操作だけで動くこと。
+フォーマット仕様は [spec/omgaudio-format.md](spec/omgaudio-format.md) にまとめています。
+
+## 1. 機能一覧
+
+| 機能 | 概要 | 依存する未確定事項 |
+|---|---|---|
+| 転送 | MP3/AAC/WMA は再エンコードせず包むだけ。それ以外は変換してから転送 | T2 |
+| 一覧・削除・編集 | 機器のDBを読み、曲・アルバム・アーティストを表示。タグ編集 | — |
+| プレイリスト | 01TREE22/03GINF22 | — |
+| **ジャケット設定** | 埋め込み画像、フォルダ画像、検索結果、ユーザー指定の画像を機器へ書き込む | T4（方式A/B） |
+| **ロスレス対応** | FLAC/ALAC/WAV を受け付け、機器が扱える形式で転送 | T5（LPCM可否） |
+| **検索・ダウンロード** | 曲情報とジャケットの検索、音源の入手 | 入手元（ユーザーに確認中） |
+
+## 2. 全体構成
+
+```
+┌────────────── Wails UI (React/TS) ──────────────┐
+│ ライブラリ | 転送キュー | ジャケット | 検索/DL      │
+└───────────────────────┬─────────────────────────┘
+                        │ app (Wails bindings)  ← CLI(cmd/wmcli) も同じ service 層を使う
+┌───────────────────────▼─────────────────────────┐
+│ service:  TransferService  LibraryService       │
+│           ArtworkService   SearchService        │
+└──┬──────────┬───────────┬──────────┬────────────┘
+   │          │           │          │
+ device/    omg/        media/     providers/
+ (検出・     (DB読み書き  (ffprobe・   meta: MusicBrainz, AcoustID
+  ロック・    ・OMA包み)   ffmpeg・     art:  CoverArtArchive, 埋め込み, folder.jpg
+  バックアップ)            画像処理)    source: LocalFolder, (DL元: 未定)
+```
+
+### 2.1 パッケージ構成（Go）
+
+```
+cmd/wmcli/            CLI（M1 の検証用。最後まで残す）
+internal/device/      ドライブ検出（OMGAUDIO の有無）、排他、バックアップ・復元
+internal/omg/         DB モデル
+  model.go            Track, Group, Tree, Playlist（機器DBのメモリ上の表現）
+  read.go             既存DBの読み込み（JSymphonic・SonicStage どちらが書いたDBも読む）
+  write.go            DB 一式の書き出し
+  binfmt.go           TableHeader / ClassDesc / Frame の低レベル符号化
+internal/oma/         OMA コンテナ
+  ea3.go              ea3 タグ（ID3v2.3 系フレーム。TIT2..TXXX..GEOB）
+  header.go           EA3 ヘッダ、コーデック別の fileProps
+  wrap_mp3.go / wrap_aac.go / wrap_wma.go / wrap_lpcm.go
+internal/media/       ffprobe による解析、ffmpeg による変換、MP3 フレーム数え
+internal/artwork/     正方形に切り抜き、縮小、ベースラインJPEGで再エンコード
+internal/providers/   外部サービス（インターフェースと実装）
+internal/service/     ユースケース（UIとCLIから呼ばれる）
+internal/store/       PC 側の状態（元ファイル↔機器の曲IDの対応、設定、キャッシュ）
+app/ + frontend/      Wails
+research/             解析ツールとメモ（展開物は .gitignore で除外）
+```
+
+## 3. 基本方針
+
+### 3.1 DB は「読み込み → 全体を作り直す」
+
+SonicStage も JSymphonic も、変更のたびに DB ファイルを全部書き直しています。部分的に更新するより壊れにくいので、同じやり方にします。
+
+1. `device.Lock()`: 二重起動を防ぐ
+2. `omg.Read()`: メモリ上のモデルに読み込む
+3. モデルを変更する（追加・削除・タグ編集・ジャケット）
+4. OMA ファイルを先に書く。新しい曲ID のファイルだけで、既存は触らない
+5. DB 一式を `OMGAUDIO\.wmu_tmp\` に書き、読み直して検証する
+6. 既存の DB を `.wmu_prev\` に移し、新しい DB を差し替える（Windows では `MoveFileEx` で置き換え）
+7. 削除した曲の OMA を消す（最後に行う。途中で抜かれても DB と食い違わない順序）
+
+`OMGAUDIO` 全体のバックアップは、**初回接続時と、DBを書き換える操作の前に毎回** 取ります。保存先は PC 側の `%LOCALAPPDATA%\WM-Uploader\backup\<volume-serial>\<timestamp>\` で、OMA は差分だけコピーします。
+
+### 3.2 曲IDと元ファイルの対応
+
+- 機器の中は曲IDだけで管理されています。元ファイルとの対応は **PC 側の `store`** に持ちます（キー: 機器のボリュームシリアル、元ファイルの音声部分の SHA-1）。
+- JSymphonic 独自の `04PATLST.DAT` は読めるようにしますが、自分からは書きません（Sony 純正にないファイルのため）。
+- 曲IDは 1〜0xFFFF。空いている一番小さいIDから使います。
+
+### 3.3 文字列
+
+- 各フィールドは UTF-16 で 61 コード単位まで。超えたら切り詰め、サロゲートペアの途中では切らない。
+- 実機の JSymphonic 転送で、タイトルが「.」、ファイル名が「..mp3」になっていた。原因は日本語ファイル名の扱いと推定。**タグは ffprobe（UTF-8）で読み、ファイル名はタイトルの代わりにだけ使う**。
+
+## 4. 転送パイプライン
+
+```
+入力ファイル
+  → media.Probe (ffprobe: codec, bitrate, sr, ch, duration, tags, 埋め込み画像)
+  → CodecPolicy.Decide → {Passthrough | Transcode(target)}
+  → (Transcode なら ffmpeg で一時ファイルへ)
+  → MP3: フレームを走査し、フレーム数・VBRかどうか・正確な長さを得る
+  → ArtworkService.Resolve (§5)
+  → oma.Wrap(audio, tags, artwork?) → 10Fxx\1yyyyyyy.OMA
+  → モデルに Track を追加
+（全曲が終わったら）→ omg.Write（§3.1）
+```
+
+### 4.1 CodecPolicy
+
+| 入力 | 条件 | 処理 |
+|---|---|---|
+| MP3 | 32〜320kbps, MPEG1/2 L3 | そのまま包む |
+| AAC-LC (.m4a/.mp4) | ≤320kbps、DRM なし | ADTS/raw を包む（T6 で確認） |
+| WMA | ≤192kbps、DRM なし | そのまま包む |
+| HE-AAC, Opus, Vorbis, ATRAC など | — | 非可逆の目標形式へ変換 |
+| **FLAC/ALAC/WAV/AIFF** | ロスレス | `LosslessMode` に従う（§4.2） |
+
+非可逆の目標形式は設定で選べるようにします（既定は AAC-LC 256kbps、選択肢は AAC 320 / MP3 320 V0 など）。非可逆から非可逆への再変換は、劣化するので UI で警告します。
+
+### 4.2 ロスレス対応（`LosslessMode`）
+
+| モード | 内容 | 使える条件 |
+|---|---|---|
+| `lpcm` | ffmpeg で s16le（必要なら 44.1kHz/16bit に変換）→ OMA(codec 0x04) | **T5 が成功したら既定にする** |
+| `aac320` | AAC-LC 320kbps | 常に使える（T5 が失敗したときの既定） |
+| `mp3_320` | LAME 320kbps CBR | 常に使える |
+
+- ATRAC Advanced Lossless は対象外です。Sony 独自のエンコーダーが必要で、自前では書けません（仕様書 §6）。
+- LPCM はファイルが大きいので、転送前に機器の空き容量と照らし合わせ、UI に予想サイズを出します。
+- 24bit やハイレゾの入力は、機器が受け付ける形式に合わせて落とします。
+
+## 5. ジャケット設定
+
+### 5.1 画像の出どころ（優先順。UIでアルバムごとに上書きできる）
+
+1. ユーザーが指定した画像（ドラッグ&ドロップ、ファイル選択）
+2. 音源に埋め込まれた画像（ID3 APIC、MP4 covr、FLAC PICTURE）
+3. 同じフォルダの `cover.jpg` / `folder.jpg` / `front.*`
+4. Cover Art Archive（MusicBrainz のリリースIDから取得）
+5. なし
+
+### 5.2 加工
+
+正方形に中央クロップ → `DeviceProfile.ArtworkSize` に縮小 → **ベースラインJPEG**（プログレッシブ不可、品質85、EXIF削除）に再エンコード。
+
+### 5.3 書き込み方式は差し替えられるようにする
+
+```go
+type ArtworkWriter interface {
+    // 曲単位: OMA の ea3 タグに埋め込む（方式A: GEOB "OMG_FTHBL"）
+    EmbedTrack(tag *oma.EA3Tag, jpeg []byte) error
+    // アルバム単位: 20Pxx\*.JPG を置き、03GINF01 の PICP/PIC0 を埋める（方式B）
+    AttachGroup(m *omg.Model, albumID int, jpeg []byte) error
+}
+```
+
+T4 の結果を見て、`DeviceProfile` で A、B、両方のどれを使うかを決めます。すでに転送した曲のジャケットを変えるときは、方式A なら ea3 タグ部分だけを書き直します（音声部分には触らない）。
+
+## 6. 検索・ダウンロード
+
+### 6.1 メタデータとジャケットの検索（入手元が決まっていなくても作れる）
+
+| 処理 | 実装 |
+|---|---|
+| 文字列で検索 | MusicBrainz `/ws/2/recording?query=`（1秒に1リクエストまで。User-Agent は汎用のアプリ名にする） |
+| 音で特定 | AcoustID（`fpcalc` で指紋を取る）。タグが壊れた yt-dlp 由来のファイルに効く |
+| ジャケット | Cover Art Archive `/release/{mbid}/front-500` |
+| キャッシュ | `store` にレスポンスとジャケットを保存 |
+
+UI の流れ: 曲を選ぶ → 候補一覧（タイトル、アーティスト、アルバム、年、ジャケットの小さな画像）→ 決定 → タグとジャケットに反映（PC 側だけでも、機器に書き戻しても可）。
+
+### 6.2 音源の入手元（**未定。ユーザーに確認中**）
+
+入手元は差し替えられるようにします。
+
+```go
+type SourceProvider interface {
+    Name() string
+    Search(ctx context.Context, q Query) ([]SourceItem, error)
+    Fetch(ctx context.Context, item SourceItem, dstDir string, progress func(Progress)) (localPath string, err error)
+}
+```
+
+- 最初に作るのは `LocalFolderProvider`（指定したフォルダを監視、検索）だけです。
+- そのほかの入手元は、決まってからこのインターフェースで足します。入手元の利用規約と権利関係が許す範囲で使う前提です。
+- ダウンロードしたファイルは必ず §6.1 のタグ補完を通してから転送キューに入れます。
+
+## 7. DeviceProfile
+
+```go
+type DeviceProfile struct {
+    Model            string // "NW-S706F"
+    Generation       int    // 7
+    Trees            []TreeDef // 01,02,03,04,22,2D
+    MaxTextUnits     int    // 61
+    ArtworkMode      ArtworkMode // A | B | Both | None   ← T4 で決める
+    ArtworkSize      int         // ← T4 で決める
+    SupportsLPCM     bool        // ← T5 で決める
+    SupportedCodecs  []Codec
+}
+```
+
+機種判定は、まず `OMGAUDIO` と `00GTRLST` の内容から世代を推定し、ユーザーに確認してもらいます。SCSI のベンダーコマンドによる自動判定は、SonicStage と同じ方式ですが今回は扱いません。
+
+## 8. テスト
+
+- `omg`: 実機バックアップ（JSymphonic が書いたもの）を **読み込んで書き直し、バイト単位で一致すること**（往復テスト）。テスト用データは個人情報と音声を除いて合成する。
+- `oma`: 包んだファイルを ffprobe（FFmpeg の oma デマルチプレクサ）で読み、長さとコーデックが一致すること。
+- 実機テストのチェックリスト T1〜T7 は仕様書 §7 にある。
+
+## 9. マイルストーン（改訂版）
+
+1. **M1** Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 を再生できること（T2, T3）
+2. **M2** ジャケット: 方式A を実装 → T4。駄目なら方式B を試す
+3. **M3** ロスレス: LPCM を実装 → T5。結果に応じて既定の `LosslessMode` を決める。AAC の包み（T6）もここで
+4. **M4** プレイリスト、タグ編集、まとめての操作
+5. **M5** Wails UI（ライブラリ、転送キュー、ジャケット編集）
+6. **M6** 検索（MusicBrainz、AcoustID、CAA）と SourceProvider（入手元が決まり次第）
+
+## 10. ライセンス
+
+- JSymphonic（GPL）のコードは移植しません。挙動とファイル形式を参考にして、自分で実装します。
+- SonicStage のバイナリはファイル形式を理解するためだけに解析しました。リポジトリには入れず、配布もしません。

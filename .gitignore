@@ -1,0 +1,16 @@
+# 解析用の第三者ソフト（再配布しない）
+*.iso
+JSymphonic_v0.3.0_Ode_To_Freedom/
+research/extracted/
+research/jsymphonic-src/
+research/notes_raw/
+# 実機バックアップ（音源・個人データを含む）
+backup/
+# ツール/ローカル
+graft/
+.claude/settings.local.json
+# Go / Wails
+/build/bin/
+*.exe
+node_modules/
+frontend/dist/

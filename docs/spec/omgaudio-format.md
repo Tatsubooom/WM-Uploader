@@ -1,0 +1,292 @@
+# OMGAUDIO フォーマット仕様（NW-S706F / Generation 7）
+
+調査日: 2026-11-16
+対象機: NW-S706F（4GB、USBマスストレージ）
+
+## 情報源と確度ラベル
+
+| ラベル | 意味 |
+|---|---|
+| **[実機]** | 実機 `D:\OMGAUDIO` のバイト列で確認済み（JSymphonic 0.3.0 が書いた状態） |
+| **[Sony]** | SonicStage 4.3 ULTIMATE（OpenMG 5.0.00.200711280 ビルド）のバイナリ解析で確認 |
+| **[JS]** | JSymphonic のソース（GPL）の記述。実機で裏付けがないもの |
+| **[仮説]** | 状況証拠のみ。実機テストで確かめる必要がある |
+
+解析で主に見たバイナリ（`research/extracted/` 以下。gitには入れていない）:
+
+- `openmg/AuraPACAPI.dll`: Walkman DB の書き込み本体。クラス名 `CkoDeviceFormatFrank`、`CFrankProtocolWrapper`、`CAadTransfer_*`
+- `openmg/EA3FringeLib.dll`, `openmg/OmgEA3Frng.dll`: ea3 タグ（OMA メタデータ）の読み書き
+- `openmg/Frank.dll`, `openmg/Aura.dll`: デバイスプロパティ（COM）
+
+---
+
+## 1. 全体構成 [実機][Sony]
+
+```
+X:\OMGAUDIO\
+  00GTRLST.DAT          ツリー定義（どのキーでどのツリーを組むか）
+  01TREE01..04,22,2D.DAT ツリー（グループ→曲IDの並び）
+  02TREINF.DAT          ツリーごとの総再生時間など
+  03GINF01..04,22,2D.DAT グループ情報（アルバム名・アーティスト名など）
+  04CNTINF.DAT          曲情報（曲IDごとに1件）
+  05CIDLST.DAT          コンテンツID（DRM用。MP3なら全部ゼロ）
+  10Fxx\1yyyyyyy.OMA    音声本体（xx = 曲ID/256 の16進2桁、yyyyyyy = 曲IDの16進7桁）
+  04PATLST.DAT          ※JSymphonic独自（元ファイルのパス）。Sony純正にはない
+  db_backup\            ※JSymphonic独自
+X:\NWWM\                (機器側の管理ファイル。触らない)
+```
+
+Sony のコードが参照する、そのほかのファイル [Sony]。いずれもこの機種での必須性は未確認です。
+
+- `05CHINDC.DAT`, `07GTCHLG.DAT`, `08EDTERN.DAT`, `SRCIDLST.DAT`, `ACTIVITY.DAT`
+- `MACLIST%01X.DAT`: ATRAC DRM の U-MAC。MP3 には不要
+- `A_WM\EXGINF%02X.DAT`, `A_WM\EXTREE%02X.DAT`, `A_WM\EXCNTINF.DAT`, `A_WM\ARTSTINF.DAT`, `A_WM\ARTISTLK.DAT`: Artist Link などの拡張機能用
+- `CONNECT\*`
+
+**方針:** 最初は JSymphonic と同じファイル構成（上の表）だけを書きます。拡張ファイルは、実機の挙動を見て必要になったときに足します。
+
+### 1.1 OMA ファイル名 [Sony][実機]
+
+Sony 側の書式文字列は `%c:\OMGAUDIO\10F%02X\1000%04X.OMA` です。曲IDは16ビットです。
+
+- フォルダ = `10F` + `(id >> 8)` を16進2桁
+- ファイル = `1` + `id` を16進7桁 + `.OMA`
+- 例: id=1 → `10F00\10000001.OMA`
+
+---
+
+## 2. DB ファイル共通構造 [実機][JS]
+
+数値はすべて **ビッグエンディアン**、文字列は **UTF-16BE**（BOMなし）です。
+
+```
++0x00  TableHeader (16B)
+         magic[4]  例 "GTLT" "TREE" "GPIF" "GTIF" "CNIF" "CIDL"
+         01 01 00 00
+         u8  classCount (1 or 2)
+         00 x7
++0x10  ClassDescription × classCount (16B each)
+         magic[4]  例 "SYSB" "GTLB" "GPLB" "TPLB" "GPFB" "GTFB" "CNFB" "CILB"
+         u32 offset   クラス本体の開始位置（ファイル先頭から）
+         u32 length   クラス本体の長さ（ClassHeaderを含む）
+         00 x4
++off   ClassHeader (16B)
+         magic[4]
+         u16 elementCount
+         u16 elementSize
+         u32 aux1, u32 aux2   （クラスにより意味が異なる。多くは 0）
+       Element × elementCount
+       （ゼロ埋めで length まで）
+```
+
+### 2.1 タグ付き文字列フィールド（「フレーム」）[実機]
+
+`03GINF` / `04CNTINF` / `02TREINF` のテキスト欄はどれも次の形です。
+
+```
+char[4] frameId   例 "TIT2" "TPE1" "TALB" "TCON" "TSOP" "PICP" "PIC0" "XSOT"
+u16     encoding  = 0x0002 (UTF-16BE)
+u16be[] text      NUL終端なし、残りはゼロ埋め
+```
+
+- フレーム長は `0x80` 固定です。ヘッダの6バイトを除くと、テキストに使えるのは **最大 0x7A バイト = 61 UTF-16 コード単位** です。
+- JSymphonic には、長い文字列が来るとはみ出す不具合があります。自前実装では **コード単位で61に切り詰め、サロゲートペアの途中で切らない** ようにします。
+
+各要素の先頭16バイトの形 [実機]:
+
+```
+u8[8]  前置（CNFB: 00 00 | protect u16 | fileProps u32 。GPFB/GTFB: 全0）
+u32    key        再生時間の合計（ミリ秒）。CNFBでは曲の長さ
+u16    frameCount 後に続くフレーム数（CNFB=5, GPFB(01)=6, GPFB(2D)=1または2, GTFB=1）
+u16    frameSize  = 0x0080
+```
+
+---
+
+## 3. 各ファイル
+
+### 3.1 00GTRLST.DAT [実機]
+
+- `GTLT`、2クラス: `SYSB`(0x30, 0x70) と `GTLB`(0xA0, 0xE20)
+- `SYSB` ヘッダ: count=1, size=0x50, aux=`D0000000 00000000`
+- `GTLB` ヘッダ: count=0x2D, size=0x50, aux=`00000006 04000000`
+- GTLB 要素（0x50B）: `u16 treeNo | u16 kind | 00×12 | u16 keyCount | 00 00 | key1[4] | key2[4] | 00×20 | 付加[...]`
+
+| treeNo | kind | keys | 意味 |
+|---|---|---|---|
+| 0x01 | 1 | (none) | アルバム（01TREE01/03GINF01） |
+| 0x02 | 3 | TPE1 | アーティスト |
+| 0x03 | 3 | TALB | アルバム |
+| 0x04 | 3 | TCON | ジャンル |
+| 0x22 | 2 | — | プレイリスト |
+| 0x2D | 3 | TPE1, TALB + `TRNOTTCCTTCC` | アーティスト→アルバム（Gen7 の階層表示） |
+| その他 5..0x2C | 0 | — | 未使用（空要素として並べる） |
+
+### 3.2 01TREExx.DAT [実機][JS]
+
+- `TREE`、2クラス: `GPLB`(0x30, **0x4010 固定**) と `TPLB`(0x4040, 可変)
+- `GPLB` ヘッダ: count=グループ数, size=8, aux1=グループ数
+- GPLB 要素（8B）: `u16 groupIdIn03GINF | u16 level(1:グループ / 2:2Dツリーの子 / 0) | u16 firstIndexInTPLB(1始まり) | 00 00`
+- `TPLB` ヘッダ: count=曲数, size=2, aux1=曲数
+- TPLB 要素: `u16 trackId` をツリーの表示順に並べたもの。16バイト境界までゼロ埋め
+- **上限:** GPLB は 0x4000/8 = **2048グループ**まで（1ツリーあたり）
+
+### 3.3 03GINFxx.DAT [実機][Sony]
+
+- `GPIF`、1クラス `GPFB`
+- 要素サイズとフレーム構成は Sony のコード（`AuraPACAPI.dll` のツリー定義、0x6d232f10 付近）で確認しました。
+
+| ファイル | 要素サイズ | フレーム |
+|---|---|---|
+| 03GINF01 | 0x310 | TIT2(アルバム) TPE1 TCON TSOP **PICP PIC0** |
+| 03GINF02/03/04 | 0x90 | TIT2 |
+| 03GINF22 | 0x310（要素0件） | — |
+| 03GINF2D | 0x110 | TIT2, XSOT（アーティスト行・アルバム行が交互。先頭は空要素） |
+
+`PICP` / `PIC0` はジャケット用です（§5）。
+
+### 3.4 02TREINF.DAT [実機]
+
+- `GTIF`、`GTFB`(0x20, 0x1F00)、count=0x2D, size=0x90
+- 要素1〜4: key=全曲の合計ミリ秒、TIT2=空
+- 要素0x22: key=0
+- 要素0x2D: key=合計ミリ秒、TIT2=`"STD_TPE1"`
+- それ以外はゼロ
+
+### 3.5 04CNTINF.DAT [実機]
+
+- `CNIF`、`CNFB`、size=0x290、count=**最大の曲ID**（欠番も空要素で埋める）
+- 要素:
+
+```
+00 00
+u16 protect   FFFF=保護なし / FFFE=暗号化MP3 / 0001=ATRAC LSI DRM
+u32 fileProps コーデック情報（§4.2）
+u32 lengthMs
+00 05 00 80   (frameCount=5, frameSize=0x80)
+TIT2 TPE1 TALB TCON TSOP  各0x80
+```
+
+実機の値: `0000 FFFF 0390DD10 0002D2A8 0005 0080`
+→ MP3、VBR、MPEG1 Layer3、256kbps、ステレオ、185,000ms
+
+### 3.6 05CIDLST.DAT [実機]
+
+- `CIDL`、`CILB`、size=0x30、count=最大曲ID
+- MP3 の場合は全部ゼロ
+
+---
+
+## 4. OMA ファイル [実機][Sony]
+
+```
+0x000  "ea3" 03 00  00 00  size(syncsafe 4B)   ← ID3v2.3 と同じ形のヘッダ
+0x00A  フレーム列（ID3v2.3 フレーム: id[4] size(u32 BE, 非syncsafe) flags[2] body）
+       テキストは encoding=0x02 (UTF-16BE)
+...    ゼロ埋め（タグ全体を 0x80 単位などに揃える。実機例は 0xC00 まで）
+0xC00  "EA3" 02 00 60 | protect(2B) | 00×24        ← EA3 ヘッダ（0x60 バイト）
+0xC20  fileProps(4B) | 形式固有 12B
+0xC30  00×48
+0xC60  音声データ（MP3 はフレーム列そのもの）
+```
+
+実機の値: ea3 サイズ = `00 00 17 76`（syncsafe で 3062）+10 = 0xC00。EA3 の 0xC20 は `0390DD10 0002D2A8 00001E1E 00000000` で、長さ 185,000ms、7710 フレームです。
+
+### 4.1 ea3 フレーム（曲メタデータ）[実機][Sony]
+
+JSymphonic が書くもの: TIT2 TPE1 TALB TCON TXXX(`OMG_TRACK`=トラック番号) TYER TXXX(`OMG_TRLDA`=日付 "yyyy/MM/dd HH:mm:ss") TLEN
+
+Sony が使う TXXX のキー（`AuraPACAPI.dll` の一覧から抜粋）:
+
+- `OMG_TRACK`, `OMG_TRLDA`, `OMG_TPE1S`（読み）, `OMG_TIT2S`, `OMG_ALBMS`, `OMG_ATPE1`（アルバムアーティスト）, `OMG_AGENR`
+- ジャケット関連: `OMG_FTHBL`（§5）, `OMG_FATHL`, `OMG_FCRCA`, `OMG_FPRCA`, `OMG_FENCA` など
+- DRM 関連（使わない）: `OMG_LSI`, `OMG_ULINF`, `OMG_BKLSI`
+
+### 4.2 fileProps（4B）[実機][JS][Sony]
+
+| byte0 codec | 意味 | byte1..3 |
+|---|---|---|
+| 0x00 | ATRAC3 | ATRAC のパラメータ |
+| 0x01 | ATRAC3plus | 〃 |
+| 0x02 | AAC | `u16 (0x5000+kbps)`, `ch<<4 \| srIdx` |
+| 0x03 | MP3 | `0x80 CBR / 0x90 VBR`, `mpegVer<<6 \| layer<<4 \| brIdx`, `0x10 stereo / 0x30 mono` |
+| 0x04 | LPCM **[仮説]** | 未確定（§6） |
+| 0x05 | WMA | `u16 (0x4000+kbps)`, `0x44 CBR / 0x45 VBR` |
+
+srIdx の対応: 96k=0, 88.2k=1, 64k=2, 48k=3, 44.1k=4, 32k=5, 24k=6, 22.05k=7, 16k=8, 12k=9, 11.025k=0xA, 8k=0xB
+
+MP3 の EA3 固有部分: `u32 lengthMs | u32 frameCount | 00×4`
+AAC の EA3 固有部分: `u32 lengthMs | u32 ? | 00×4`（JSymphonic の近似式は怪しい。**[仮説]**）
+
+---
+
+## 5. ジャケット [Sony][仮説]
+
+SonicStage のバイナリから、**2種類の仕組み** が見つかりました。この機種がどちらを読むかは実機テストで決めます。
+
+### 5.1 方式A: OMA に埋め込むサムネイル（GEOB `OMG_FTHBL`）
+
+- `EA3FringeLib.dll` は ea3 フレームを列挙し、GEOB フレームの説明文字列の先頭8文字が `OMG_FTHB` と一致するかを調べています（0x6070256a 付近）[Sony]。
+- `OmgEA3Frng.dll` と `Frank.dll` では、MIME `image/jpeg` をプロパティ ID 0x2201 として GEOB に設定しています [Sony]。
+- GEOB 本体の並びは ID3v2.3 と同じです。DRM 用 GEOB（`binary`/`OMG_LSI`）を JSymphonic が読むときのオフセットとも一致します [JS]。
+
+```
+GEOB frame body:
+  u8   encoding = 0x02
+  char mime[] = "image/jpeg\0"
+  u16be filename[] = (空) 00 00
+  u16be desc[] = "OMG_FTHBL" 00 00
+  u8   data[] = JPEG
+```
+
+- **未確定:** 画像のサイズ（実機の画面は推定 128×128 程度）、プログレッシブJPEGが使えるか、ファイルサイズの上限
+
+### 5.2 方式B: グループ画像ファイル + 03GINF01 の PICP/PIC0
+
+- `CkoDeviceFormatFrank::SetGroupPicturesToGroup` / `GetGroupPicturesFromGroupFringe` は、アルバムのグループ（03GINF01）に画像を関連付けます [Sony]。
+- 画像ファイルの置き場所は `\OMGAUDIO\20Pcc\` です。名前のテンプレートは `20Pcc\1Gssssxx.JPG`（AuraPACAPI 0x6d2b4c20）[Sony]。
+  - `cc`: id & 0x1F を `%02X`
+  - `1G`: 別のパラメータを `'G'+n` で文字にしたもの
+  - `ssss`: id を `%04X`
+  - `xx`: 連番（`%d%d`）または `P0`
+- 同じ関数が `%03d%03d`（幅・高さ。1000以上なら `000000`）と `;` をつないで値を作っています。PICP/PIC0 の中身は `"WWWHHH;<パス>"` のような形と推定します [仮説]。
+- フォルダを探すワイルドカード `20P??` がありました [Sony]。周辺コードに `CreateGroupTreesForAura1` があるため、写真や動画を扱える上位機種（Aura 系）専用の可能性があります [仮説]。
+
+### 5.3 検証手順
+
+1. 方式A: 1曲に GEOB `OMG_FTHBL`（JPEG を 128×128、160×160、240×240 で試す）を埋め込んで転送し、再生画面に表示されるかを見る。
+2. 表示されなければ方式B: `20P00\...JPG` を置き、PICP/PIC0 を埋めて試す。
+3. どちらも駄目な場合: 仮想マシン（Windows XP）で SonicStage を動かし、ジャケット付きで転送した OMA と DB を取り出して比べる。ホストのドライバ問題は仮想マシンなら起きない。USB パススルーが必要。
+
+---
+
+## 6. ロスレス [Sony][仮説]
+
+SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*`）:
+
+- `Mp3_to_OmbMp3`, `Mp4Aac_to_OmbAac`, `Wma_to_OmbWma`: 包むだけ（再エンコードしない）
+- **`WavPcm_to_OmbPcm`**: WAV のリニアPCMを OMA に包む。ATRAC エンコーダーは使わない
+- `OmaAAL_to_OmaAt3x`, `OmbAAL_to_OmbAt3x`: 機器が AAL に非対応なら、ATRAC Advanced Lossless を ATRAC3/3plus に落とす
+- 機器が対応しているかどうかは、実行時に SCSI のベンダーコマンドで問い合わせている（`CFrankProtocolWrapper`、`GetDeviceCommonCapability`、`bSupport_AACLC` など）
+
+ここから言えること:
+
+1. **ATRAC Advanced Lossless を自前で書くのは無理**です。エンコーダーは Sony 独自のもので、FFmpeg もデコードしかできません。
+2. **LPCM を OMA に包む方式（codec 0x04）** が使えれば、FLAC/ALAC/WAV → PCM → OMA で本当のロスレス転送ができます。ATRAC エンコーダーは不要です。
+   - 未確定: S706F が LPCM OMA を再生できるか。EA3 ヘッダの LPCM 用フィールド。
+   - 容量の目安: 44.1kHz/16bit のステレオで約 10MB/分。4GB に約6時間分。
+3. 2が駄目な場合は、ロスレス音源を **AAC 320kbps または MP3 320kbps** に変換します。機器の上限は AAC が 320、MP3 が 320、WMA が 192 です。
+
+---
+
+## 7. 実機で確認する項目（優先順）
+
+| # | 項目 | 方法 |
+|---|---|---|
+| T1 | JSymphonic で転送済みの曲が再生できるか | ユーザーに確認 |
+| T2 | 自前で書いた DB で MP3 が再生できるか（M1） | Go CLI で書いて実機で確認 |
+| T3 | 日本語タグ、61文字ちょうど、サロゲートペア | 〃 |
+| T4 | GEOB `OMG_FTHBL` のジャケットが表示されるか | §5.3 |
+| T5 | LPCM OMA（codec 4）が再生できるか | 16bit/44.1k の1曲を転送 |
+| T6 | AAC（.m4a を包んだもの）の再生と表示時間 | — |
+| T7 | 曲数が多いとき（>2048グループ、>4096曲）の挙動 | 生成したダミーデータで |

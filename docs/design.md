@@ -100,7 +100,7 @@ SonicStage も JSymphonic も、変更のたびに DB ファイルを全部書�
 
 | 入力 | 条件 | 処理 |
 |---|---|---|
-| MP3 | 32〜320kbps, MPEG1/2 L3 | そのまま包む。fileProps に **サンプリング周波数の番号を正しく入れる**（仕様書 §4.2。T2a が通るまでは、44.1kHz 以外は変換する） |
+| MP3 | 32〜320kbps, MPEG1/2 L3 | **44.1kHz なら** そのまま包む。**44.1kHz 以外（48kHz など）は 44.1kHz に変換する**（実機で確認済み。仕様書 §4.2） |
 | AAC-LC (.m4a/.mp4) | ≤320kbps、DRM なし | ADTS/raw を包む（T6 で確認） |
 | WMA | ≤192kbps、DRM なし | そのまま包む |
 | HE-AAC, Opus, Vorbis, ATRAC など | — | 非可逆の目標形式へ変換 |
@@ -183,6 +183,7 @@ type SourceProvider interface {
          --write-thumbnail --convert-thumbnails jpg
          --newline --progress-template "download:%(progress._percent_str)s"
   ```
+  - YouTube の m4a（itag 140）は通常 44.1kHz、opus は 48kHz。サンプリング周波数は ffprobe で必ず確かめる。
   - **m4a（AAC-LC、約128kbps）を優先する理由:** 機器が対応している AAC なので、**再エンコードせず OMA に包めます**（T6 次第）。劣化しません。
   - opus しか取れない場合は、AAC 256kbps に変換します（非可逆から非可逆への変換になるので、UI に表示）。
   - `--audio-format mp3` などで yt-dlp 側に変換させることはしません。変換はアプリの CodecPolicy（§4.1）にまとめます。
@@ -218,7 +219,7 @@ type DeviceProfile struct {
 
 ## 9. マイルストーン（改訂版）
 
-0. **M0** 実験 T2a（48kHz の MP3 のピッチ問題）を `research/tools/mp3_srfix.py` で確かめる
+0. ~~**M0** 実験 T2a~~ 済: MP3 は 44.1kHz のみ
 1. **M1** Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 が **正しい速さで** 再生できること（T2, T3）。44.1kHz と 48kHz の両方で確認
 2. **M2** ジャケット: 方式A を実装 → T4。駄目なら方式B を試す
 3. **M3** ロスレス: LPCM を実装 → T5。結果に応じて既定の `LosslessMode` を決める。AAC の包み（T6）もここで

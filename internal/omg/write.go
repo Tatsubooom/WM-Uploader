@@ -38,6 +38,9 @@ const maxGroups = (gplbClassLen - 0x10) / 8
 
 // Generate builds every DB file from the model.
 func Generate(db *DB) (map[string][]byte, error) {
+	if isExtended(db) {
+		return genExtended(db)
+	}
 	ts := db.SortedTracks()
 	out := map[string][]byte{
 		FileGTRLST: genGTRLST(db.SysbAux),
@@ -130,7 +133,7 @@ func genTREINF(ts []*Track) []byte {
 
 const cnfbSize = 0x290
 
-func cnfbElement(t *Track) []byte {
+func cnfbElement(t *Track, tsopArtist bool) []byte {
 	var h recordHeader
 	frames := []Frame{{"TIT2", ""}, {"TPE1", ""}, {"TALB", ""}, {"TCON", ""}, {"TSOP", ""}}
 	if t != nil {
@@ -138,6 +141,9 @@ func cnfbElement(t *Track) []byte {
 		copy(h.Pre[4:], t.Props[:])
 		h.Key = t.LengthMs
 		frames[0].Text, frames[1].Text, frames[2].Text, frames[3].Text = t.Title, t.Artist, t.Album, t.Genre
+		if tsopArtist { // SonicStage writes the artist name when there is no reading
+			frames[4].Text = t.Artist
+		}
 	}
 	return encodeRecord(cnfbSize, h, frames)
 }
@@ -145,7 +151,7 @@ func cnfbElement(t *Track) []byte {
 func genCNTINF(db *DB) []byte {
 	c := Class{Magic: "CNFB", Size: cnfbSize}
 	for id := 1; id <= db.MaxID(); id++ {
-		c.Elements = append(c.Elements, cnfbElement(db.Tracks[id]))
+		c.Elements = append(c.Elements, cnfbElement(db.Tracks[id], isExtended(db)))
 	}
 	t := Table{Magic: "CNIF", Classes: []Class{c}}
 	return t.Encode()
@@ -154,7 +160,11 @@ func genCNTINF(db *DB) []byte {
 func genCIDLST(db *DB) []byte {
 	c := Class{Magic: "CILB", Size: 0x30}
 	for id := 1; id <= db.MaxID(); id++ {
-		c.Elements = append(c.Elements, make([]byte, 0x30))
+		e := make([]byte, 0x30)
+		if t := db.Tracks[id]; t != nil {
+			copy(e, t.ContentID[:])
+		}
+		c.Elements = append(c.Elements, e)
 	}
 	t := Table{Magic: "CIDL", Classes: []Class{c}}
 	return t.Encode()
@@ -320,7 +330,10 @@ func WriteDir(dir string, files map[string][]byte) error {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		p := filepath.Join(tmp, n)
+		p := filepath.Join(tmp, filepath.FromSlash(n))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
 		if err := writeSync(p, files[n]); err != nil {
 			return err
 		}
@@ -333,12 +346,15 @@ func WriteDir(dir string, files map[string][]byte) error {
 		}
 	}
 	for _, n := range names {
-		dst := existingName(dir, n)
-		if err := os.Rename(filepath.Join(tmp, n), dst); err != nil {
+		dst := existingPath(dir, n)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Join(tmp, filepath.FromSlash(n)), dst); err != nil {
 			return fmt.Errorf("omg: replace %s: %w", n, err)
 		}
 	}
-	return os.Remove(tmp)
+	return os.RemoveAll(tmp)
 }
 
 // existingName keeps the on-device case of an existing file (FAT is case-insensitive,
@@ -369,4 +385,13 @@ func writeSync(p string, b []byte) error {
 		return err
 	}
 	return f.Close()
+}
+
+// existingPath resolves a slash-separated relative path, keeping the on-device case of every component.
+func existingPath(dir, rel string) string {
+	p := dir
+	for _, c := range strings.Split(rel, "/") {
+		p = existingName(p, c)
+	}
+	return p
 }

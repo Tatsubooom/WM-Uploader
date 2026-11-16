@@ -28,6 +28,9 @@ type Track struct {
 	LengthMs uint32
 	Protect  uint16
 	Props    [4]byte // codec + params, see spec §4.2
+	Year     int     // from the OMA ea3 tag (TYER); used by the extended trees
+	// ContentID is the 24-byte content ID (OMA EA3 header +8, 05CIDLST, A_WM files). Zero if unknown.
+	ContentID [24]byte
 }
 
 // DB is the in-memory model of an OMGAUDIO database.
@@ -39,7 +42,25 @@ type DB struct {
 	SysbAux uint32
 	// AlbumPics holds the PICP / PIC0 values of album groups (03GINF01), keyed by AlbumKey.
 	AlbumPics map[string]GroupPics
+	// Layout selects the basic (JSymphonic, 6 trees) or extended (SonicStage, 21 trees + A_WM) database.
+	Layout Layout
+	// Kept holds the raw files of trees filled in by the player (bookmarks, history, top 100,
+	// recent transfers), read from an extended database so they survive a rewrite.
+	Kept map[int][2][]byte
+	// ExInfo / ExMeta hold existing A_WM elements by content ID (ratings, play counts written by the player).
+	ExInfo, ExMeta map[[24]byte][]byte
 }
+
+// Layout of the database.
+type Layout int
+
+const (
+	// LayoutBasic is JSymphonic's 6-tree layout. Players accept it but start in "Simple Mode".
+	LayoutBasic Layout = iota
+	// LayoutExtended is SonicStage's layout for the 2006-2007 players (NW-S70x, NW-A80x): 21 trees,
+	// A_WM files and a mount log. Needed for full mode and cover art.
+	LayoutExtended
+)
 
 // GroupPics are the picture fields of an album group record in 03GINF01
 // (artwork method B, spec §5.2). Values look like "240240;20P01\1G0001P0.JPG".
@@ -59,7 +80,10 @@ func (t *Track) AlbumKey() string { return AlbumKey(t.Artist, t.Album) }
 const DefaultSysbAux = 0xD0000000
 
 // NewDB returns an empty database.
-func NewDB() *DB { return &DB{Tracks: map[int]*Track{}, AlbumPics: map[string]GroupPics{}} }
+func NewDB() *DB {
+	return &DB{Tracks: map[int]*Track{}, AlbumPics: map[string]GroupPics{}, Kept: map[int][2][]byte{},
+		ExInfo: map[[24]byte][]byte{}, ExMeta: map[[24]byte][]byte{}}
+}
 
 // MaxID returns the largest track ID in use (0 if empty).
 func (db *DB) MaxID() int {

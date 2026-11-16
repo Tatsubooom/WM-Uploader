@@ -75,7 +75,8 @@ func (l *Library) TrackCover(id int) ([]byte, error) {
 }
 
 func thumbRel(id int, suffix string) string {
-	return fmt.Sprintf(`20P%02X\1G%04X%s.JPG`, id&0x1F, id, suffix)
+	// "JM" is how SonicStage spells tree 0x36 in thumbnail names ('G'+3, 'G'+6); the player only follows the path.
+	return fmt.Sprintf(`20P%02X\JM%04X%s.JPG`, id&0x1F, id, suffix)
 }
 
 func (l *Library) devPath(rel string) string {

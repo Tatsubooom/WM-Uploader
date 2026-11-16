@@ -336,3 +336,17 @@ SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*
   - `??` はツリー番号を文字にしたもの（A80x の tree 36 なら `JM`。tree 01 なら SonicStage のパス生成は `1G` のまま）。
 - 参考: lvmxn/walkman-research（MIT）の日本向け S 系のダンプでは、`PICP`/`PIC0` は空だった。
 - 実験（2026-11-17）: 曲1と2は OMA の `OMG_FENCA1` だけ、曲3と4は `OMG_FENCA1` と `20P` の3サイズ・`PICP`/`PIC0`。
+
+## 9. 拡張レイアウト（SonicStage 形式）— 2026-11-17 実装
+
+- 現象: JSymphonic 形式（6ツリー、`A_WM` なし）だと、NW-S706F は **「Simple Mode」** で起動し、ジャケット欄には本体標準の画像（青地に白の WM マーク）が出る。
+- 原因（NW-A808 の解析と同じ）: 本体は `A_WM/AFMNTLOG.DAT` に記録された `01TREE01.DAT` と `04CNTINF.DAT` の更新時刻を、実際のファイルと比べている。食い違うか、ログがなければ Simple Mode になる。
+- 実装（`internal/omg/extended.go`, `mountlog.go`）
+  - `00GTRLST`: 0x36 要素、21 ツリー（01-04, 10-15, 22, 2D, 2E, 2F, 30-36）、GTLB ヘッダ `21, 0x04070000`、SYSB `D0000000`
+  - `02TREINF`: ツリー名（`AR_BOKMK1_PL` … `STD_TPE1_THUMBNAIL`）とキー
+  - ツリー 2F（評価）、30（ジャンル→アーティスト→アルバム）、31（年→アーティスト）、32-34（頭文字。74 グループを固定）、35（最近の転送）、**36（アーティスト→アルバム、`PICP`/`PIC0` 付き）**
+  - 本体が書くツリー（10-15, 2D, 2E, 35）は、既存の内容が存在する曲だけを参照していれば引き継ぐ
+  - `A_WM/EXCNTINF.DAT`（ARCI/ARCB 0x30）、`A_WM/EXCNTMTA.DAT`（EXCM/EXCB 0x2A0。TSOT/TSOA/TYER/TRCK/PCNT）
+  - コンテンツID（24 バイト、SonicStage と同じ形）を OMA EA3 ヘッダ +8、`05CIDLST`、`A_WM` の3か所でそろえる
+  - 最後に `01TREE01` と `04CNTINF`（および 07GTCHLG の対象ツリー）の mtime を2秒単位に丸めて設定し、読み戻した時刻を BCD で `AFMNTLOG`（DTBL、MLBL 1/3/4）と `07GTCHLG` に書く
+- 検証用: `research/tools/omgcheck.py <OMGAUDIO>`

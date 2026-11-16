@@ -2,10 +2,12 @@ package oma
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf16"
 )
@@ -35,6 +37,7 @@ type Meta struct {
 	TrackNo                     int
 	Year                        int
 	Transferred                 time.Time
+	ContentID                   [24]byte
 }
 
 // Frame is one raw ID3v2.3-style frame inside the ea3 tag.
@@ -129,12 +132,13 @@ func EncodeTag(frames []Frame) []byte {
 }
 
 // EA3Header builds the 0x60-byte audio header that follows the tag.
-func EA3Header(protect uint16, props [4]byte, specific [12]byte) []byte {
+func EA3Header(protect uint16, contentID [24]byte, props [4]byte, specific [12]byte) []byte {
 	b := make([]byte, ea3HeaderLen)
 	copy(b, "EA3")
 	b[3] = 2
 	be.PutUint16(b[4:], ea3HeaderLen)
 	be.PutUint16(b[6:], protect)
+	copy(b[8:0x20], contentID[:])
 	copy(b[0x20:], props[:])
 	copy(b[0x24:], specific[:])
 	return b
@@ -148,7 +152,7 @@ func WrapMP3(m Meta, mp3 *MP3Info) []byte {
 	tag := EncodeTag(MetaFrames(m, mp3.LengthMs))
 	out := make([]byte, 0, len(tag)+ea3HeaderLen+len(mp3.Audio))
 	out = append(out, tag...)
-	out = append(out, EA3Header(0xFFFF, mp3.Props(), spec)...)
+	out = append(out, EA3Header(0xFFFF, m.ContentID, mp3.Props(), spec)...)
 	return append(out, mp3.Audio...)
 }
 
@@ -159,6 +163,7 @@ type File struct {
 	Protect     uint16
 	Props       [4]byte
 	Specific    [12]byte
+	ContentID   [24]byte
 	AudioOffset int
 }
 
@@ -191,6 +196,7 @@ func Parse(b []byte) (*File, error) {
 	}
 	hl := int(be.Uint16(h[4:]))
 	f.Protect = be.Uint16(h[6:])
+	copy(f.ContentID[:], h[8:0x20])
 	copy(f.Props[:], h[0x20:])
 	copy(f.Specific[:], h[0x24:])
 	f.AudioOffset = tagLen + hl
@@ -245,5 +251,27 @@ func cutNUL(s string) (string, string, bool) {
 // TrackNo returns OMG_TRACK as an int (0 if absent).
 func (f *File) TrackNo() int {
 	n, _ := strconv.Atoi(f.Text("TXXX:OMG_TRACK"))
+	return n
+}
+
+// ContentIDOffset returns the file offset of the content ID inside an OMA file with the given tag length.
+func ContentIDOffset(tagLen int) int64 { return int64(tagLen) + 8 }
+
+// NewContentID returns a content ID shaped like the ones SonicStage 4.3 writes:
+// 00000000 010f5000 00040000 00 XX XX 57 9d91631b XXXXXXXX (random XX).
+func NewContentID() [24]byte {
+	id := [24]byte{0, 0, 0, 0, 0x01, 0x0f, 0x50, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0, 0, 0x57, 0x9d, 0x91, 0x63, 0x1b}
+	var r [6]byte
+	if _, err := rand.Read(r[:]); err != nil {
+		panic(err)
+	}
+	copy(id[13:15], r[:2])
+	copy(id[20:24], r[2:])
+	return id
+}
+
+// Year returns TYER as an int (0 if absent).
+func (f *File) Year() int {
+	n, _ := strconv.Atoi(strings.TrimSpace(f.Text("TYER")))
 	return n
 }

@@ -62,6 +62,7 @@ func Read(dir string) (*DB, error) {
 		db.Tracks[tr.ID] = tr
 	}
 	readAlbumPics(dir, db)
+	readExtended(dir, db)
 	return db, nil
 }
 
@@ -93,6 +94,58 @@ func readAlbumPics(dir string, db *DB) {
 		}
 		if p != (GroupPics{}) {
 			db.AlbumPics[AlbumKey(artist, album)] = p
+		}
+	}
+}
+
+// readExtended detects the layout and loads what the extended layout keeps across rewrites:
+// content IDs (05CIDLST), the player's trees and the A_WM elements.
+func readExtended(dir string, db *DB) {
+	if b, err := ReadFile(dir, FileCIDLST); err == nil {
+		if t, err := ParseTable(b); err == nil && t.Class("CILB") != nil {
+			for i, e := range t.Class("CILB").Elements {
+				if tr := db.Tracks[i+1]; tr != nil && len(e) >= 24 {
+					copy(tr.ContentID[:], e[:24])
+				}
+			}
+		}
+	}
+	g, err := ReadFile(dir, FileGTRLST)
+	if err != nil {
+		return
+	}
+	t, err := ParseTable(g)
+	if err != nil || t.Class("GTLB") == nil || t.Class("GTLB").Aux1 != uint32(len(extTrees)) {
+		return
+	}
+	db.Layout = LayoutExtended
+	for _, id := range keptTreeIDs {
+		tree, err1 := ReadFile(dir, treeFile(id))
+		ginf, err2 := ReadFile(dir, ginfFile(id))
+		if err1 == nil && err2 == nil {
+			db.Kept[id] = [2][]byte{tree, ginf}
+		}
+	}
+	awm := existingName(dir, DirAWM)
+	for _, f := range []struct {
+		name string
+		size int
+		dst  map[[24]byte][]byte
+	}{{FileExInfo, exInfoSize, db.ExInfo}, {FileExMeta, exMetaSize, db.ExMeta}} {
+		b, err := ReadFile(awm, f.name)
+		if err != nil {
+			continue
+		}
+		t, err := ParseTable(b)
+		if err != nil || len(t.Classes) != 1 || t.Classes[0].Size != f.size {
+			continue
+		}
+		for _, e := range t.Classes[0].Elements {
+			var id [24]byte
+			copy(id[:], e)
+			if id != ([24]byte{}) {
+				f.dst[id] = e
+			}
 		}
 	}
 }

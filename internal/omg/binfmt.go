@@ -33,7 +33,9 @@ type Class struct {
 
 // Table is a whole DB file.
 type Table struct {
-	Magic   string
+	Magic string
+	// Version overrides bytes 4-7 of the header (default 01 01 00 00; AFMNTLOG/EXCNTINF/EXCNTMTA use 01 00 00 00).
+	Version *[4]byte
 	Classes []Class
 	// Offsets declared in the class descriptions. If nil when encoding,
 	// classes are laid out back to back starting at 0x10+0x10*len(Classes).
@@ -68,6 +70,9 @@ func (t *Table) Encode() []byte {
 	b := make([]byte, total)
 	putMagic(b[0:], t.Magic)
 	b[4], b[5] = 1, 1
+	if t.Version != nil {
+		copy(b[4:8], t.Version[:])
+	}
 	b[8] = byte(n)
 	for i := range t.Classes {
 		c := &t.Classes[i]

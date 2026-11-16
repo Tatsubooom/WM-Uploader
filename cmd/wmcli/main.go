@@ -28,6 +28,7 @@ const usage = `wmcli - NW-S706F 転送ツール
   wmcli set     [-d D:] [-title T] [-artist A] [-album B] [-genre G] ID  タグを変更
   wmcli art     [-d D:] [-mode track|album|both] ID IMAGE  ジャケットを設定（-rm で削除）
                 track: OMA に 200x200 を埋め込み / album: 20P フォルダに 200/96/32 + 03GINF01
+  wmcli rebuild [-d D:]               DB を書き直す（SonicStage 形式・マウントログ付き）
   wmcli backup  [-d D:]               OMGAUDIO をバックアップ
   wmcli backups [-d D:]               バックアップの一覧
   wmcli restore [-d D:] NAME          バックアップから復元
@@ -72,6 +73,8 @@ func main() {
 		err = withDevice(*drive, func(d *device.Device) error { return cmdSet(d, fs.Args(), edit) })
 	case "art":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdArt(d, fs.Args(), *artMode, *rmArt) })
+	case "rebuild":
+		err = withDevice(*drive, cmdRebuild)
 	case "backup":
 		err = withDevice(*drive, func(d *device.Device) error { _, err := backup(d); return err })
 	case "backups":
@@ -376,5 +379,20 @@ func cmdSet(d *device.Device, args []string, e core.TagEdit) error {
 	}
 	t := lib.DB.Tracks[id]
 	fmt.Printf("#%d: %s / %s / %s / %s\n", id, t.Title, t.Artist, t.Album, t.Genre)
+	return nil
+}
+
+func cmdRebuild(d *device.Device) error {
+	lib, err := core.Open(d)
+	if err != nil {
+		return err
+	}
+	if _, err := backup(d); err != nil {
+		return err
+	}
+	if err := lib.Commit(); err != nil {
+		return err
+	}
+	fmt.Printf("DB を書き直しました（%d 曲）\n", len(lib.DB.Tracks))
 	return nil
 }

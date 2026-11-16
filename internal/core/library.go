@@ -33,8 +33,15 @@ func Open(d *device.Device) (*Library, error) {
 	for _, t := range db.Tracks {
 		if f, err := readOMAHeader(filepath.Join(d.OMG(), omg.OMAPath(t.ID))); err == nil {
 			t.TrackNo = f.TrackNo()
+			t.Year = f.Year()
+			if f.ContentID != ([24]byte{}) {
+				t.ContentID = f.ContentID
+			}
 		}
 	}
+	// The NW-S706F needs SonicStage's extended layout for full mode and cover art.
+	// A database written by JSymphonic (basic layout) is upgraded on the next commit.
+	db.Layout = omg.LayoutExtended
 	return &Library{Dev: d, DB: db}, nil
 }
 
@@ -61,11 +68,64 @@ func readOMAHeader(p string) (*oma.File, error) {
 
 // Commit writes the DB files. Call after all OMA files have been written.
 func (l *Library) Commit() error {
+	if l.DB.Layout == omg.LayoutExtended {
+		if err := l.ensureContentIDs(); err != nil {
+			return err
+		}
+	}
 	files, err := omg.Generate(l.DB)
 	if err != nil {
 		return err
 	}
-	return omg.WriteDir(l.Dev.OMG(), files)
+	if err := omg.WriteDir(l.Dev.OMG(), files); err != nil {
+		return err
+	}
+	if l.DB.Layout == omg.LayoutExtended {
+		// must be the last write: the player compares these times with the DB files
+		return omg.WriteMountLog(l.Dev.OMG(), time.Now())
+	}
+	return nil
+}
+
+// ensureContentIDs gives every track a content ID, writing it into the OMA header when missing
+// (tracks transferred by JSymphonic have none).
+func (l *Library) ensureContentIDs() error {
+	for _, t := range l.DB.SortedTracks() {
+		if t.ContentID != ([24]byte{}) {
+			continue
+		}
+		p := filepath.Join(l.Dev.OMG(), omg.OMAPath(t.ID))
+		f, err := readOMAHeader(p)
+		if err != nil {
+			return fmt.Errorf("#%d: %w", t.ID, err)
+		}
+		if f.ContentID != ([24]byte{}) {
+			t.ContentID = f.ContentID
+			continue
+		}
+		id := oma.NewContentID()
+		if err := patchFile(p, oma.ContentIDOffset(f.TagLen), id[:]); err != nil {
+			return fmt.Errorf("#%d: %w", t.ID, err)
+		}
+		t.ContentID = id
+	}
+	return nil
+}
+
+func patchFile(p string, off int64, b []byte) error {
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteAt(b, off); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // AddOptions controls conversion.
@@ -174,6 +234,7 @@ func (l *Library) addOne(ctx context.Context, src string, opt AddOptions) (r Add
 		TrackNo:     in.TrackNo(),
 		Year:        in.Year(),
 		Transferred: time.Now(),
+		ContentID:   oma.NewContentID(),
 	}
 	if meta.Title == "" {
 		meta.Title = strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
@@ -200,6 +261,7 @@ func (l *Library) addOne(ctx context.Context, src string, opt AddOptions) (r Add
 	l.DB.Tracks[id] = &omg.Track{
 		ID: id, Title: meta.Title, Artist: meta.Artist, Album: meta.Album, Genre: meta.Genre,
 		TrackNo: meta.TrackNo, LengthMs: mp3.LengthMs, Protect: omg.ProtectNone, Props: mp3.Props(),
+		Year: meta.Year, ContentID: meta.ContentID,
 	}
 	return
 }

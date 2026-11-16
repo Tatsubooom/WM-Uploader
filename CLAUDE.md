@@ -42,7 +42,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - `cmd/wmcli`: devices / ls / add / rm / backup / backups / restore。`go build -o build/bin/wmcli.exe ./cmd/wmcli`
 - `internal/omg`: DB の読み書き（JSymphonic が書いた実機 DB と、決定的に作れる 11 ファイルはバイト単位で一致）
 - `internal/oma`: ea3 タグ・EA3 ヘッダ・MP3 解析。`internal/media`: ffprobe/ffmpeg。`internal/device`: 検出・バックアップ・復元。`internal/core`: 転送・削除
-- バックアップは `%LOCALAPPDATA%\WM-Uploaderbackup\<ボリュームシリアル>\`（OMA はプールして重複コピーしない）
+- バックアップは `%LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\`（OMA はプールして重複コピーしない）
 - 既存 DB の `00GTRLST` SYSB の値は引き継ぐ（JSymphonic の符号バグで 0xD1010100 になっている。新規は 0xD0000000）
 
 ## 注意

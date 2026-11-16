@@ -44,12 +44,19 @@ func readOMAHeader(p string) (*oma.File, error) {
 		return nil, err
 	}
 	defer f.Close()
-	buf := make([]byte, 256*1024)
-	n, err := io.ReadFull(f, buf)
+	var h [10]byte
+	if _, err := io.ReadFull(f, h[:]); err != nil {
+		return nil, err
+	}
+	s := h[6:10]
+	tagLen := 10 + (int(s[0]&0x7F)<<21 | int(s[1]&0x7F)<<14 | int(s[2]&0x7F)<<7 | int(s[3]&0x7F))
+	buf := make([]byte, tagLen+0x60)
+	copy(buf, h[:])
+	n, err := io.ReadFull(f, buf[10:])
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
-	return oma.Parse(buf[:n])
+	return oma.Parse(buf[:10+n])
 }
 
 // Commit writes the DB files. Call after all OMA files have been written.
@@ -241,4 +248,100 @@ func (l *Library) Remove(ids []int) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// SetArtwork embeds (or with nil removes) a cover JPEG in the OMA file of a track
+// (artwork method A: GEOB "OMG_FTHBL" in the ea3 tag). The DB is not changed.
+func (l *Library) SetArtwork(id int, jpeg []byte) error {
+	if _, ok := l.DB.Tracks[id]; !ok {
+		return fmt.Errorf("曲ID %d はありません", id)
+	}
+	p := filepath.Join(l.Dev.OMG(), omg.OMAPath(id))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	f, err := oma.Parse(b)
+	if err != nil {
+		return err
+	}
+	nb, err := oma.ReplaceTag(b, oma.WithThumbnail(f.Frames, jpeg))
+	if err != nil {
+		return err
+	}
+	return writeAtomic(p, nb)
+}
+
+// Artwork returns the embedded cover JPEG of a track, or nil.
+func (l *Library) Artwork(id int) ([]byte, error) {
+	f, err := readOMAHeader(filepath.Join(l.Dev.OMG(), omg.OMAPath(id)))
+	if err != nil {
+		return nil, err
+	}
+	for _, fr := range f.Frames {
+		if oma.IsThumbnail(fr) {
+			return oma.GEOBData(fr.Body), nil
+		}
+	}
+	return nil, nil
+}
+
+// TagEdit holds the fields to change; nil fields are left as they are.
+type TagEdit struct {
+	Title, Artist, Album, Genre *string
+}
+
+// SetTags updates a track's text fields in both the OMA ea3 tag and the model.
+// Call Commit afterwards to rewrite the DB.
+func (l *Library) SetTags(id int, e TagEdit) error {
+	t, ok := l.DB.Tracks[id]
+	if !ok {
+		return fmt.Errorf("曲ID %d はありません", id)
+	}
+	p := filepath.Join(l.Dev.OMG(), omg.OMAPath(id))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	f, err := oma.Parse(b)
+	if err != nil {
+		return err
+	}
+	set := map[string]*string{"TIT2": e.Title, "TPE1": e.Artist, "TALB": e.Album, "TCON": e.Genre}
+	frames := make([]oma.Frame, 0, len(f.Frames)+4)
+	seen := map[string]bool{}
+	for _, fr := range f.Frames {
+		if v, ok := set[fr.ID]; ok && v != nil {
+			frames = append(frames, oma.TextFrame(fr.ID, *v))
+			seen[fr.ID] = true
+			continue
+		}
+		frames = append(frames, fr)
+	}
+	for _, id := range []string{"TIT2", "TPE1", "TALB", "TCON"} {
+		if v := set[id]; v != nil && !seen[id] {
+			frames = append(frames, oma.TextFrame(id, *v))
+		}
+	}
+	nb, err := oma.ReplaceTag(b, frames)
+	if err != nil {
+		return err
+	}
+	if err := writeAtomic(p, nb); err != nil {
+		return err
+	}
+	trunc := func(s string) string { return omg.TruncateUnits(s, omg.MaxTextUnits) }
+	if e.Title != nil {
+		t.Title = trunc(*e.Title)
+	}
+	if e.Artist != nil {
+		t.Artist = trunc(*e.Artist)
+	}
+	if e.Album != nil {
+		t.Album = trunc(*e.Album)
+	}
+	if e.Genre != nil {
+		t.Genre = trunc(*e.Genre)
+	}
+	return nil
 }

@@ -104,7 +104,8 @@ func syncsafe(n int) []byte {
 	return []byte{byte(n>>21) & 0x7F, byte(n>>14) & 0x7F, byte(n>>7) & 0x7F, byte(n) & 0x7F}
 }
 
-// EncodeTag builds the ea3 tag, zero padded to at least 0xC00 bytes (multiple of 0x10).
+// EncodeTag builds the ea3 tag, zero padded to at least 0xC00 bytes and to a multiple of 0x400
+// (the alignment seen in SonicStage / JSymphonic files).
 func EncodeTag(frames []Frame) []byte {
 	var body bytes.Buffer
 	for _, f := range frames {
@@ -118,7 +119,7 @@ func EncodeTag(frames []Frame) []byte {
 	if total < minTagLen {
 		total = minTagLen
 	}
-	total = (total + 0xF) &^ 0xF
+	total = (total + 0x3FF) &^ 0x3FF
 	b := make([]byte, total)
 	copy(b, "ea3")
 	b[3] = 3

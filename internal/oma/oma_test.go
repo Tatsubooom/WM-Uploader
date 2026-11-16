@@ -143,3 +143,44 @@ func TestStripTagsAndGarbage(t *testing.T) {
 		t.Error("expected error")
 	}
 }
+
+func TestThumbnailRoundTrip(t *testing.T) {
+	base, _ := os.ReadFile("testdata/jsymphonic_header.bin")
+	audio := append(append([]byte(nil), base...), 0xFF, 0xFB, 0x54, 0x64) // header + fake audio bytes
+	jpg := bytes.Repeat([]byte{0xFF, 0xD8, 1, 2, 3}, 20000)               // 100 KB payload
+	f0, _ := Parse(audio)
+	b, err := ReplaceTag(audio, WithThumbnail(f0.Frames, jpg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.TagLen%0x400 != 0 || !bytes.Equal(b[f.AudioOffset:], []byte{0xFF, 0xFB, 0x54, 0x64}) {
+		t.Errorf("tagLen=%#x, audio changed", f.TagLen)
+	}
+	n := 0
+	for _, fr := range f.Frames {
+		if IsThumbnail(fr) {
+			n++
+			if GEOBDesc(fr.Body) != ThumbnailDesc || !bytes.Equal(GEOBData(fr.Body), jpg) {
+				t.Errorf("desc=%q data len=%d", GEOBDesc(fr.Body), len(GEOBData(fr.Body)))
+			}
+			if !bytes.HasPrefix(fr.Body, append([]byte{2}, "image/jpeg\x00\x00\x00O"...)) {
+				t.Errorf("unexpected GEOB layout: % x", fr.Body[:24])
+			}
+		}
+	}
+	if n != 1 || f.Text("TIT2") != "." {
+		t.Errorf("thumbnails=%d title=%q", n, f.Text("TIT2"))
+	}
+	// replacing again keeps exactly one; removing drops it
+	b2, _ := ReplaceTag(b, WithThumbnail(f.Frames, []byte{1}))
+	f2, _ := Parse(b2)
+	b3, _ := ReplaceTag(b2, WithThumbnail(f2.Frames, nil))
+	f3, _ := Parse(b3)
+	if len(f2.Frames) != len(f.Frames) || len(f3.Frames) != len(f.Frames)-1 {
+		t.Errorf("frames: %d %d %d", len(f.Frames), len(f2.Frames), len(f3.Frames))
+	}
+}

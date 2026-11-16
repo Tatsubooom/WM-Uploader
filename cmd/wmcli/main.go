@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Tatsubooom/WM-Uploader/internal/artwork"
 	"github.com/Tatsubooom/WM-Uploader/internal/core"
 	"github.com/Tatsubooom/WM-Uploader/internal/device"
 	"github.com/Tatsubooom/WM-Uploader/internal/media"
@@ -24,6 +25,8 @@ const usage = `wmcli - NW-S706F 転送ツール
   wmcli ls      [-d D:]               曲の一覧
   wmcli add     [-d D:] [-n] FILE...  曲を転送（-n: 何もせず予定だけ表示）
   wmcli rm      [-d D:] ID...         曲を削除
+  wmcli set     [-d D:] [-title T] [-artist A] [-album B] [-genre G] ID  タグを変更
+  wmcli art     [-d D:] [-size N] ID IMAGE  ジャケットを埋め込む（-rm でID のジャケットを削除）
   wmcli backup  [-d D:]               OMGAUDIO をバックアップ
   wmcli backups [-d D:]               バックアップの一覧
   wmcli restore [-d D:] NAME          バックアップから復元
@@ -42,6 +45,17 @@ func main() {
 	drive := fs.String("d", "", "Walkman のドライブ (例: D:)")
 	dry := fs.Bool("n", false, "dry run")
 	kbps := fs.Int("kbps", 320, "変換が必要なときの MP3 ビットレート")
+	size := fs.Int("size", artwork.DefaultSize, "ジャケットの一辺 (px)")
+	quality := fs.Int("q", 90, "ジャケットの JPEG 品質")
+	rmArt := fs.Bool("rm", false, "art: ジャケットを削除")
+	var edit core.TagEdit
+	strFlag := func(name string, dst **string) {
+		fs.Func(name, name+" を変更", func(v string) error { *dst = &v; return nil })
+	}
+	strFlag("title", &edit.Title)
+	strFlag("artist", &edit.Artist)
+	strFlag("album", &edit.Album)
+	strFlag("genre", &edit.Genre)
 	fs.Parse(args)
 
 	var err error
@@ -54,6 +68,10 @@ func main() {
 		err = withDevice(*drive, func(d *device.Device) error { return cmdAdd(d, fs.Args(), *dry, *kbps) })
 	case "rm":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdRm(d, fs.Args()) })
+	case "set":
+		err = withDevice(*drive, func(d *device.Device) error { return cmdSet(d, fs.Args(), edit) })
+	case "art":
+		err = withDevice(*drive, func(d *device.Device) error { return cmdArt(d, fs.Args(), *size, *quality, *rmArt) })
 	case "backup":
 		err = withDevice(*drive, func(d *device.Device) error { _, err := backup(d); return err })
 	case "backups":
@@ -270,5 +288,66 @@ func cmdRestore(d *device.Device, args []string) error {
 		return err
 	}
 	fmt.Println("復元しました:", name)
+	return nil
+}
+
+func cmdArt(d *device.Device, args []string, size, quality int, remove bool) error {
+	if (remove && len(args) != 1) || (!remove && len(args) != 2) {
+		return fmt.Errorf("使い方: wmcli art [-size N] ID IMAGE / wmcli art -rm ID")
+	}
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		return fmt.Errorf("曲ID が不正です: %s", args[0])
+	}
+	var jpg []byte
+	if !remove {
+		if jpg, err = artwork.PrepareFile(args[1], size, quality); err != nil {
+			return err
+		}
+	}
+	lib, err := core.Open(d)
+	if err != nil {
+		return err
+	}
+	if _, err := backup(d); err != nil {
+		return err
+	}
+	if err := lib.SetArtwork(id, jpg); err != nil {
+		return err
+	}
+	if remove {
+		fmt.Printf("#%d のジャケットを削除しました\n", id)
+	} else {
+		fmt.Printf("#%d にジャケットを埋め込みました（%dx%d, %d バイト）\n", id, size, size, len(jpg))
+	}
+	return nil
+}
+
+func cmdSet(d *device.Device, args []string, e core.TagEdit) error {
+	if len(args) != 1 {
+		return fmt.Errorf("使い方: wmcli set [-title T] [-artist A] [-album B] [-genre G] ID")
+	}
+	if e.Title == nil && e.Artist == nil && e.Album == nil && e.Genre == nil {
+		return fmt.Errorf("変更する項目を指定してください")
+	}
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		return fmt.Errorf("曲ID が不正です: %s", args[0])
+	}
+	lib, err := core.Open(d)
+	if err != nil {
+		return err
+	}
+	if _, err := backup(d); err != nil {
+		return err
+	}
+	if err := lib.SetTags(id, e); err != nil {
+		return err
+	}
+	if err := lib.Commit(); err != nil {
+		return err
+	}
+	t := lib.DB.Tracks[id]
+	fmt.Printf("#%d: %s / %s / %s / %s\n", id, t.Title, t.Artist, t.Album, t.Genre)
 	return nil
 }

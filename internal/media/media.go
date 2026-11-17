@@ -160,15 +160,24 @@ var LosslessCodecs = map[string]bool{"flac": true, "alac": true, "wavpack": true
 	"pcm_s16le": true, "pcm_s16be": true, "pcm_s24le": true, "pcm_s24be": true, "pcm_s32le": true,
 	"pcm_f32le": true, "pcm_u8": true, "pcm_s8": true}
 
-// TranscodePCM converts src to raw 44.1 kHz / 16 bit / stereo PCM (triangular dither when reducing bit depth).
-func TranscodePCM(ctx context.Context, src, dst string, bigEndian bool) error {
-	f, codec := "s16le", "pcm_s16le"
-	if bigEndian {
-		f, codec = "s16be", "pcm_s16be"
-	}
+// CopyADTS rewraps the AAC stream of src as ADTS without re-encoding.
+func CopyADTS(ctx context.Context, src, dst string) error {
 	out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-map", "0:a:0",
-		"-map_metadata", "-1", "-af", "aresample=44100:osf=s16:dither_method=triangular", "-ac", "2",
-		"-c:a", codec, "-f", f, dst).CombinedOutput()
+		"-map_metadata", "-1", "-c:a", "copy", "-f", "adts", dst).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// TranscodeAAC encodes src to AAC-LC at 44.1 kHz (ADTS).
+func TranscodeAAC(ctx context.Context, src, dst string, kbps, channels int) error {
+	args := []string{"-v", "error", "-y", "-i", src, "-vn", "-map", "0:a:0", "-map_metadata", "-1", "-ar", "44100"}
+	if channels > 2 || channels <= 0 {
+		args = append(args, "-ac", "2")
+	}
+	args = append(args, "-c:a", "aac", "-b:a", fmt.Sprintf("%dk", kbps), "-f", "adts", dst)
+	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
 	}

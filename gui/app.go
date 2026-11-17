@@ -143,6 +143,7 @@ type QueueItem struct {
 	SampleRate int    `json:"sampleRate"`
 	Convert    bool   `json:"convert"`
 	Reason     string `json:"reason"`
+	Mode       string `json:"mode"`
 	Cover      string `json:"cover"` // preview data URL
 	Error      string `json:"error"`
 }
@@ -206,7 +207,8 @@ func (a *App) ProbeFiles(paths []string) []QueueItem {
 		it.Album, it.Genre = in.Tag("album"), in.Tag("genre")
 		it.DurationMs = int64(in.Duration * 1000)
 		it.Codec, it.SampleRate = in.Codec, in.SampleRate
-		it.Convert, it.Reason = core.Plan(in)
+		pl := core.Plan(in, false)
+		it.Convert, it.Reason, it.Mode = pl.Convert, pl.Reason, pl.Mode
 		if c := core.FindCover(a.ctx, p, in); c != nil {
 			a.mu.Lock()
 			a.covers[it.ID] = c

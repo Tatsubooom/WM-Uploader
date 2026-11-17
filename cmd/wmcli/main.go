@@ -47,9 +47,7 @@ func main() {
 	drive := fs.String("d", "", "Walkman のドライブ (例: D:)")
 	dry := fs.Bool("n", false, "dry run")
 	kbps := fs.Int("kbps", 320, "変換が必要なときの MP3 ビットレート")
-	lossless := fs.Bool("lossless", false, "add: FLAC/WAV などをリニア PCM のまま転送（実験中）")
-	lpcmVariant := fs.Int("lpcm-variant", 1, "add -lossless: ヘッダの種類（試験用 1-3）")
-	aacVariant := fs.Int("aac-variant", 0, "add: AAC を包む方式（試験用 1-4）")
+	preferMP3 := fs.Bool("mp3", false, "add: 変換が必要なとき AAC ではなく MP3 にする")
 	rmArt := fs.Bool("rm", false, "art: ジャケットを削除")
 	artMode := fs.String("mode", "both", "art: track / album / both")
 	var edit core.TagEdit
@@ -70,7 +68,7 @@ func main() {
 		err = withDevice(*drive, cmdLs)
 	case "add":
 		err = withDevice(*drive, func(d *device.Device) error {
-			return cmdAdd(d, fs.Args(), *dry, *kbps, edit.Artist, *lossless, *lpcmVariant, *aacVariant)
+			return cmdAdd(d, fs.Args(), *dry, *kbps, edit.Artist, *preferMP3)
 		})
 	case "rm":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdRm(d, fs.Args()) })
@@ -185,7 +183,7 @@ func expandArgs(args []string) ([]string, error) {
 	return out, nil
 }
 
-func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *string, lossless bool, lpcmVariant, aacVariant int) error {
+func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *string, preferMP3 bool) error {
 	artist := ""
 	if artistFlag != nil {
 		artist = *artistFlag
@@ -213,7 +211,7 @@ func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *str
 		}
 	}
 	ctx := context.Background()
-	results := lib.Add(ctx, files, core.AddOptions{TranscodeKbps: kbps, DryRun: dry, Artist: artist, Lossless: lossless, LPCMVariant: lpcmVariant, AACVariant: aacVariant}, func(r core.AddResult) {
+	results := lib.Add(ctx, files, core.AddOptions{TranscodeKbps: kbps, DryRun: dry, Artist: artist, PreferMP3: preferMP3}, func(r core.AddResult) {
 		if r.Err != nil {
 			fmt.Printf("  失敗  %s: %v\n", filepath.Base(r.Src), r.Err)
 			return

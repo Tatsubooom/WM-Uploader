@@ -161,27 +161,6 @@ func Wrap(m Meta, props [4]byte, spec [12]byte, lengthMs uint32, audio []byte) [
 	return append(out, audio...)
 }
 
-// LPCMVariants are the PCM header layouts under test (spec section 6). PCM is 44.1 kHz / 16 bit /
-// stereo, the only format SonicStage's WavPcmToOma broker accepts.
-var LPCMVariants = map[int]struct {
-	Props     [4]byte
-	BigEndian bool
-}{
-	1: {[4]byte{CodecLPCM, 0, 0, 0}, true},
-	2: {[4]byte{CodecLPCM, 0, 0x24, 0}, true}, // ATRAC-style params: 44.1 kHz (idx 1 << 13) + stereo (1 << 10)
-	3: {[4]byte{CodecLPCM, 0, 0, 0}, false},
-}
-
-// LPCMSpec returns the EA3 codec-specific bytes for PCM: length in ms and the number of
-// 1024-sample frames (FFmpeg's OMA demuxer reads LPCM in 1024-sample frames).
-func LPCMSpec(pcmBytes int) (spec [12]byte, lengthMs uint32) {
-	samples := uint64(pcmBytes / 4)
-	lengthMs = uint32(samples * 1000 / 44100)
-	be.PutUint32(spec[0:], lengthMs)
-	be.PutUint32(spec[4:], uint32((samples+1023)/1024))
-	return
-}
-
 // File is a parsed OMA file.
 type File struct {
 	Frames      []Frame
@@ -300,4 +279,10 @@ func NewContentID() [24]byte {
 func (f *File) Year() int {
 	n, _ := strconv.Atoi(strings.TrimSpace(f.Text("TYER")))
 	return n
+}
+
+// TXXXDesc returns the description of a TXXX frame body ("" if none).
+func TXXXDesc(body []byte) string {
+	d, _, _ := cutNUL(decodeText(body))
+	return d
 }

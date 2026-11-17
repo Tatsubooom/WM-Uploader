@@ -16,6 +16,7 @@ type AddItem struct {
 	Artist string // validated with NormalizeArtist; "" = Unknown
 	// Overrides; nil keeps the value from the file's tags.
 	Title, Album, Genre *string
+	TrackNo             *int
 	// Cover is the picture to use (any JPEG/PNG/WebP). nil = no cover.
 	Cover []byte
 }

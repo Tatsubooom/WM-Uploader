@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -130,16 +131,12 @@ func patchFile(p string, off int64, b []byte) error {
 
 // AddOptions controls conversion.
 type AddOptions struct {
-	TranscodeKbps int    // bitrate used when conversion is needed (default 320)
+	TranscodeKbps int    // MP3 bitrate when converting with PreferMP3 (default 320)
+	AACKbps       int    // AAC bitrate when converting (default 320)
+	PreferMP3     bool   // convert to MP3 instead of AAC
 	TempDir       string // for ffmpeg output
-	Artist        string // artist for every added file; "" means Unknown. The file's own tag is not used.
+	Artist        string // artist for every added file (Add only); "" means Unknown
 	DryRun        bool
-	// Lossless sends lossless sources (FLAC, WAV, ALAC...) as linear PCM in OMA (codec 4)
-	// instead of MP3. LPCMVariant selects the header layout under test (oma.LPCMVariants, default 1).
-	Lossless    bool
-	LPCMVariant int
-	// AACVariant (1-4, experimental) wraps AAC instead of converting to MP3; see aac.go.
-	AACVariant int
 }
 
 // AddResult describes what happened to one input file.
@@ -148,44 +145,61 @@ type AddResult struct {
 	ID        int
 	Title     string
 	Converted bool
-	Reason    string // why it was converted
+	Reason    string // what was done to the audio
 	Stream    string
 	Err       error
 }
 
-// Plan decides whether src can be wrapped as-is.
-// The NW-S706F plays MP3 correctly only at 44.1 kHz (spec §4.2), and AAC/LPCM are not implemented yet.
-func Plan(in *media.Info) (convert bool, reason string) {
+// Transfer modes.
+const (
+	ModeMP3Copy   = "mp3-copy"   // MP3 44.1 kHz, wrapped as is
+	ModeAACCopy   = "aac-copy"   // AAC-LC 44.1 kHz, rewrapped as ADTS without re-encoding
+	ModeAACEncode = "aac-encode" // anything else -> AAC-LC 320 kbps 44.1 kHz
+	ModeMP3Encode = "mp3-encode" // anything else -> MP3 320 kbps 44.1 kHz (PreferMP3)
+)
+
+// PlanResult tells how a file will be transferred.
+type PlanResult struct {
+	Mode    string `json:"mode"`
+	Convert bool   `json:"convert"`
+	Reason  string `json:"reason"`
+}
+
+// Plan decides how src is transferred. The NW-S706F plays MP3 and AAC correctly only at 44.1 kHz
+// (MP3 at 48 kHz plays slow and low, spec 4.2); AAC must be an ADTS stream (T6); it cannot play
+// linear PCM or lossless formats other than ATRAC AL (T5), so those are encoded.
+func Plan(in *media.Info, preferMP3 bool) PlanResult {
 	switch {
-	case in.Codec != "mp3":
-		return true, fmt.Sprintf("%s は未対応のため MP3 に変換", in.Codec)
-	case in.SampleRate != 44100:
-		return true, fmt.Sprintf("%dHz のため 44.1kHz に変換", in.SampleRate)
+	case in.Codec == "mp3" && in.SampleRate == 44100:
+		return PlanResult{Mode: ModeMP3Copy, Reason: "MP3 をそのまま転送"}
+	case in.Codec == "aac" && in.SampleRate == 44100 && in.Channels <= 2 &&
+		(in.Profile == "LC" || in.Profile == "") && in.BitRate <= 330000:
+		return PlanResult{Mode: ModeAACCopy, Reason: "AAC をそのまま転送（劣化なし）"}
 	}
-	return false, ""
+	why := strings.ToUpper(in.Codec)
+	if in.SampleRate != 44100 && (in.Codec == "mp3" || in.Codec == "aac") {
+		why = fmt.Sprintf("%s %.1fkHz", why, float64(in.SampleRate)/1000)
+	} else if in.Codec == "aac" && in.Profile != "" && in.Profile != "LC" {
+		why = "AAC " + in.Profile
+	}
+	if media.LosslessCodecs[in.Codec] {
+		why += "（ロスレスは非対応）"
+	}
+	if preferMP3 {
+		return PlanResult{Mode: ModeMP3Encode, Convert: true, Reason: why + " → MP3 320kbps"}
+	}
+	return PlanResult{Mode: ModeAACEncode, Convert: true, Reason: why + " → AAC 320kbps"}
 }
 
 // Add transfers files to the device and updates the model (call Commit afterwards).
 func (l *Library) Add(ctx context.Context, srcs []string, opt AddOptions, progress func(AddResult)) []AddResult {
-	if opt.TranscodeKbps == 0 {
-		opt.TranscodeKbps = 320
-	}
 	artist, err := NormalizeArtist(opt.Artist)
-	if err != nil {
-		var rs []AddResult
-		for _, s := range srcs {
-			r := AddResult{Src: s, Err: err}
-			rs = append(rs, r)
-			if progress != nil {
-				progress(r)
-			}
-		}
-		return rs
-	}
-	opt.Artist = artist
 	var results []AddResult
 	for _, src := range srcs {
-		r := l.addOne(ctx, AddItem{Src: src, Artist: artist}, opt)
+		r := AddResult{Src: src, Err: err}
+		if err == nil {
+			r = l.addOne(ctx, AddItem{Src: src, Artist: artist}, opt)
+		}
 		results = append(results, r)
 		if progress != nil {
 			progress(r)
@@ -195,21 +209,25 @@ func (l *Library) Add(ctx context.Context, srcs []string, opt AddOptions, progre
 }
 
 func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r AddResult) {
-	src := it.Src
-	r.Src = src
-	in, err := media.Probe(ctx, src)
+	if opt.TranscodeKbps == 0 {
+		opt.TranscodeKbps = 320
+	}
+	if opt.AACKbps == 0 {
+		opt.AACKbps = 320
+	}
+	r.Src = it.Src
+	in, err := media.Probe(ctx, it.Src)
 	if err != nil {
 		r.Err = err
 		return
 	}
-	audioPath := src
-	if opt.AACVariant > 0 {
-		return l.addAAC(ctx, it, in, opt)
+	plan := Plan(in, opt.PreferMP3)
+	if plan.Mode == ModeAACCopy || plan.Mode == ModeAACEncode {
+		return l.addAAC(ctx, it, in, opt, plan)
 	}
-	if opt.Lossless && media.LosslessCodecs[in.Codec] {
-		return l.addPCM(ctx, it, in, opt)
-	}
-	if r.Converted, r.Reason = Plan(in); r.Converted {
+	r.Converted, r.Reason = plan.Convert, plan.Reason
+	audioPath := it.Src
+	if plan.Mode == ModeMP3Encode {
 		tmp, err := os.CreateTemp(opt.TempDir, "wmu-*.mp3")
 		if err != nil {
 			r.Err = err
@@ -217,7 +235,7 @@ func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r Add
 		}
 		tmp.Close()
 		defer os.Remove(tmp.Name())
-		if err := media.TranscodeMP3(ctx, src, tmp.Name(), opt.TranscodeKbps, in.Channels); err != nil {
+		if err := media.TranscodeMP3(ctx, it.Src, tmp.Name(), opt.TranscodeKbps, in.Channels); err != nil {
 			r.Err = err
 			return
 		}
@@ -238,16 +256,19 @@ func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r Add
 		return
 	}
 	r.Stream = mp3.String()
+	var spec [12]byte
+	be32(spec[0:], mp3.LengthMs)
+	be32(spec[4:], uint32(mp3.Frames))
+	return l.store(it, in, opt, r, mp3.Props(), spec, mp3.LengthMs, mp3.Audio)
+}
 
+func be32(b []byte, v uint32) { b[0], b[1], b[2], b[3] = byte(v>>24), byte(v>>16), byte(v>>8), byte(v) }
+
+// store writes the OMA file for an encoded stream and adds the track to the model.
+func (l *Library) store(it AddItem, in *media.Info, opt AddOptions, r AddResult, props [4]byte, spec [12]byte, lengthMs uint32, audio []byte) AddResult {
 	meta := oma.Meta{
-		Title:       in.Tag("title"),
-		Artist:      it.Artist,
-		Album:       in.Tag("album"),
-		Genre:       in.Tag("genre"),
-		TrackNo:     in.TrackNo(),
-		Year:        in.Year(),
-		Transferred: time.Now(),
-		ContentID:   oma.NewContentID(),
+		Title: in.Tag("title"), Artist: it.Artist, Album: in.Tag("album"), Genre: in.Tag("genre"),
+		TrackNo: in.TrackNo(), Year: in.Year(), Transferred: time.Now(), ContentID: oma.NewContentID(),
 	}
 	if it.Title != nil {
 		meta.Title = *it.Title
@@ -258,8 +279,11 @@ func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r Add
 	if it.Genre != nil {
 		meta.Genre = *it.Genre
 	}
+	if it.TrackNo != nil {
+		meta.TrackNo = *it.TrackNo
+	}
 	if meta.Title == "" {
-		meta.Title = strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
+		meta.Title = strings.TrimSuffix(filepath.Base(it.Src), filepath.Ext(it.Src))
 	}
 	meta.Title = omg.TruncateUnits(meta.Title, omg.MaxTextUnits)
 	r.Title = meta.Title
@@ -267,25 +291,23 @@ func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r Add
 	id, err := l.DB.FreeID()
 	if err != nil {
 		r.Err = err
-		return
+		return r
 	}
 	r.ID = id
 	if opt.DryRun {
 		l.DB.Tracks[id] = &omg.Track{ID: id} // reserve the ID for the rest of the dry run
-		return
+		return r
 	}
-	data := oma.WrapMP3(meta, mp3)
-	dst := filepath.Join(l.Dev.OMG(), omg.OMAPath(id))
-	if err := writeAtomic(dst, data); err != nil {
+	if err := writeAtomic(filepath.Join(l.Dev.OMG(), omg.OMAPath(id)), oma.Wrap(meta, props, spec, lengthMs, audio)); err != nil {
 		r.Err = err
-		return
+		return r
 	}
 	l.DB.Tracks[id] = &omg.Track{
 		ID: id, Title: meta.Title, Artist: meta.Artist, Album: meta.Album, Genre: meta.Genre,
-		TrackNo: meta.TrackNo, LengthMs: mp3.LengthMs, Protect: omg.ProtectNone, Props: mp3.Props(),
+		TrackNo: meta.TrackNo, LengthMs: lengthMs, Protect: omg.ProtectNone, Props: props,
 		Year: meta.Year, ContentID: meta.ContentID,
 	}
-	return
+	return r
 }
 
 func writeAtomic(dst string, data []byte) error {
@@ -351,6 +373,7 @@ func (l *Library) Remove(ids []int) error {
 // TagEdit holds the fields to change; nil fields are left as they are.
 type TagEdit struct {
 	Title, Artist, Album, Genre *string
+	TrackNo                     *int
 }
 
 // SetTags updates a track's text fields in both the OMA ea3 tag and the model.
@@ -380,6 +403,9 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 	frames := make([]oma.Frame, 0, len(f.Frames)+4)
 	seen := map[string]bool{}
 	for _, fr := range f.Frames {
+		if fr.ID == "TXXX" && e.TrackNo != nil && oma.TXXXDesc(fr.Body) == "OMG_TRACK" {
+			continue // rewritten below
+		}
 		if v, ok := set[fr.ID]; ok && v != nil {
 			frames = append(frames, oma.TextFrame(fr.ID, *v))
 			seen[fr.ID] = true
@@ -391,6 +417,10 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 		if v := set[id]; v != nil && !seen[id] {
 			frames = append(frames, oma.TextFrame(id, *v))
 		}
+	}
+	if e.TrackNo != nil {
+		frames = append(frames, oma.TXXXFrame("OMG_TRACK", strconv.Itoa(*e.TrackNo)))
+		t.TrackNo = *e.TrackNo
 	}
 	nb, err := oma.ReplaceTag(b, frames)
 	if err != nil {

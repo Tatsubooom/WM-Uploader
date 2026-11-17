@@ -361,3 +361,9 @@ SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*
 - 44.1kHz/16bit/ステレオの PCM を codec 0x04 で包み、3通り（props `04000000` BE、`04002400` BE、`04000000` LE）を試した。3つとも本体が「再生不可」と表示した。
 - NW-S706F の公式対応形式にも LPCM はない。→ **この機種でロスレスにできるのは ATRAC Advanced Lossless だけで、自前では作れない。** FLAC/WAV などは非可逆（MP3 320kbps。AAC は T6 で検証予定）に変換する。
 - 実験用のコード（`AddOptions.Lossless`, `wmcli add -lossless`）は残してあるが、使わない。
+
+### T6 AAC（2026-11-17）: **ADTS ストリームなら再生できる**
+- 4通りを試した。V1（ADTS、コピー）と V4（ADTS、AAC 320k に再エンコード）は再生できた。V2（MP4 の `mdat` の中身）と V3（MP4 丸ごと）は、再生すると曲の終わりまで飛び、しばらく固まった。
+- 形式: codec `02`、props `02 | u16(0x5000+kbps) | ch<<4 | srIdx`、EA3 固有部分 `u32 lengthMs | u32 ADTS フレーム数 | 0`、payload = ADTS。
+- 方針: AAC-LC 44.1kHz（YouTube の m4a など）は再エンコードせずに ADTS に包み直す。それ以外（opus、FLAC/WAV、44.1kHz 以外）は AAC-LC 320kbps / 44.1kHz に変換する（`wmcli add -mp3` で MP3 320 も選べる）。
+- 未確認: 音が正常か（ユーザーが音を出せない環境だったため、再生できることだけを確認）。48kHz の AAC は MP3 と同じく念のため変換する。

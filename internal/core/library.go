@@ -138,6 +138,8 @@ type AddOptions struct {
 	// instead of MP3. LPCMVariant selects the header layout under test (oma.LPCMVariants, default 1).
 	Lossless    bool
 	LPCMVariant int
+	// AACVariant (1-4, experimental) wraps AAC instead of converting to MP3; see aac.go.
+	AACVariant int
 }
 
 // AddResult describes what happened to one input file.
@@ -201,6 +203,9 @@ func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r Add
 		return
 	}
 	audioPath := src
+	if opt.AACVariant > 0 {
+		return l.addAAC(ctx, it, in, opt)
+	}
 	if opt.Lossless && media.LosslessCodecs[in.Codec] {
 		return l.addPCM(ctx, it, in, opt)
 	}

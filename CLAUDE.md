@@ -33,7 +33,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 実機の初回バックアップ: `backup/walkman_20261116_204839/`（git対象外）。JSymphonicで1曲転送済みの状態。
 - SonicStageのDB書き込み本体は `AuraPACAPI.dll`（`CkoDeviceFormatFrank`）。
 - ジャケットの候補は2つ。A: OMAのea3にGEOB `OMG_FTHBL`（image/jpeg）を埋め込む。B: `OMGAUDIO\20Pxx\*.JPG` を置き、03GINF01の `PICP`/`PIC0` から参照する。どちらが使えるかは実機テストで決める。
-- ロスレス: ATRAC Advanced Losslessは自前では書けない。SonicStageには `WavPcm_to_OmbPcm`（LPCMをOMAに包む）があるので、この機種がLPCMを再生できるか実機で試す。
+- ロスレス: ATRAC Advanced Losslessは自前では書けない。**リニアPCM（codec 4）は実機で再生不可（3通りのヘッダで確認、2026-11-17）。** ロスレス音源は MP3 320kbps に変換する（AAC 320 は T6 で検証予定）。
 - DBの文字列は1フィールド61 UTF-16コード単位まで。
 - **MP3は44.1kHzだけが正しく再生される（実機で確認済み）。** 48kHzは遅く低く鳴り、fileProps[3]を書き換えても直らない。44.1kHz以外は必ず変換してから転送する。
 - 実機の現在の状態: 曲ID 1 は44.1kHz/CBR256に差し替えた検証用のOMA。元の状態は `backup/walkman_20261116_212053/` にある。

@@ -356,3 +356,8 @@ SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*
 - 表示を確認した構成: OMA の GEOB `OMG_FENCA1`（200×200 ベースライン JPEG）+ ツリー36 のアルバムに `PICP=200200;20Pxx\JMiiiiP0.JPG`、`PIC0=096096;…01.JPG|032032;…02.JPG`（ファイルは3枚とも存在）。
 - どちらか一方だけで足りるかは未検証（曲3・4は OMA 側だけの状態で、表示されるかは未確認）。
 - 注意: Trend Micro Apex One の挙動監視が、`wmcli.exe` による JPG の連続削除で、プロセスの強制終了と実行ファイルの隔離を行った。→ 画像は上書き・削除せず、新しい名前で書く方針にする。
+
+### T5 リニア PCM（2026-11-17）: **再生不可**
+- 44.1kHz/16bit/ステレオの PCM を codec 0x04 で包み、3通り（props `04000000` BE、`04002400` BE、`04000000` LE）を試した。3つとも本体が「再生不可」と表示した。
+- NW-S706F の公式対応形式にも LPCM はない。→ **この機種でロスレスにできるのは ATRAC Advanced Lossless だけで、自前では作れない。** FLAC/WAV などは非可逆（MP3 320kbps。AAC は T6 で検証予定）に変換する。
+- 実験用のコード（`AddOptions.Lossless`, `wmcli add -lossless`）は残してあるが、使わない。

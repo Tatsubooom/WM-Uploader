@@ -134,6 +134,10 @@ type AddOptions struct {
 	TempDir       string // for ffmpeg output
 	Artist        string // artist for every added file; "" means Unknown. The file's own tag is not used.
 	DryRun        bool
+	// Lossless sends lossless sources (FLAC, WAV, ALAC...) as linear PCM in OMA (codec 4)
+	// instead of MP3. LPCMVariant selects the header layout under test (oma.LPCMVariants, default 1).
+	Lossless    bool
+	LPCMVariant int
 }
 
 // AddResult describes what happened to one input file.
@@ -197,6 +201,9 @@ func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r Add
 		return
 	}
 	audioPath := src
+	if opt.Lossless && media.LosslessCodecs[in.Codec] {
+		return l.addPCM(ctx, it, in, opt)
+	}
 	if r.Converted, r.Reason = Plan(in); r.Converted {
 		tmp, err := os.CreateTemp(opt.TempDir, "wmu-*.mp3")
 		if err != nil {

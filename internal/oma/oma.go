@@ -149,11 +149,37 @@ func WrapMP3(m Meta, mp3 *MP3Info) []byte {
 	var spec [12]byte
 	be.PutUint32(spec[0:], mp3.LengthMs)
 	be.PutUint32(spec[4:], uint32(mp3.Frames))
-	tag := EncodeTag(MetaFrames(m, mp3.LengthMs))
-	out := make([]byte, 0, len(tag)+ea3HeaderLen+len(mp3.Audio))
+	return Wrap(m, mp3.Props(), spec, mp3.LengthMs, mp3.Audio)
+}
+
+// Wrap builds an OMA file: ea3 tag, EA3 header (unprotected) and the audio payload.
+func Wrap(m Meta, props [4]byte, spec [12]byte, lengthMs uint32, audio []byte) []byte {
+	tag := EncodeTag(MetaFrames(m, lengthMs))
+	out := make([]byte, 0, len(tag)+ea3HeaderLen+len(audio))
 	out = append(out, tag...)
-	out = append(out, EA3Header(0xFFFF, m.ContentID, mp3.Props(), spec)...)
-	return append(out, mp3.Audio...)
+	out = append(out, EA3Header(0xFFFF, m.ContentID, props, spec)...)
+	return append(out, audio...)
+}
+
+// LPCMVariants are the PCM header layouts under test (spec section 6). PCM is 44.1 kHz / 16 bit /
+// stereo, the only format SonicStage's WavPcmToOma broker accepts.
+var LPCMVariants = map[int]struct {
+	Props     [4]byte
+	BigEndian bool
+}{
+	1: {[4]byte{CodecLPCM, 0, 0, 0}, true},
+	2: {[4]byte{CodecLPCM, 0, 0x24, 0}, true}, // ATRAC-style params: 44.1 kHz (idx 1 << 13) + stereo (1 << 10)
+	3: {[4]byte{CodecLPCM, 0, 0, 0}, false},
+}
+
+// LPCMSpec returns the EA3 codec-specific bytes for PCM: length in ms and the number of
+// 1024-sample frames (FFmpeg's OMA demuxer reads LPCM in 1024-sample frames).
+func LPCMSpec(pcmBytes int) (spec [12]byte, lengthMs uint32) {
+	samples := uint64(pcmBytes / 4)
+	lengthMs = uint32(samples * 1000 / 44100)
+	be.PutUint32(spec[0:], lengthMs)
+	be.PutUint32(spec[4:], uint32((samples+1023)/1024))
+	return
 }
 
 // File is a parsed OMA file.

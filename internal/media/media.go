@@ -154,3 +154,23 @@ func ExtractCover(ctx context.Context, src string) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// LosslessCodecs are the source codecs worth keeping lossless.
+var LosslessCodecs = map[string]bool{"flac": true, "alac": true, "wavpack": true, "ape": true, "tta": true,
+	"pcm_s16le": true, "pcm_s16be": true, "pcm_s24le": true, "pcm_s24be": true, "pcm_s32le": true,
+	"pcm_f32le": true, "pcm_u8": true, "pcm_s8": true}
+
+// TranscodePCM converts src to raw 44.1 kHz / 16 bit / stereo PCM (triangular dither when reducing bit depth).
+func TranscodePCM(ctx context.Context, src, dst string, bigEndian bool) error {
+	f, codec := "s16le", "pcm_s16le"
+	if bigEndian {
+		f, codec = "s16be", "pcm_s16be"
+	}
+	out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-map", "0:a:0",
+		"-map_metadata", "-1", "-af", "aresample=44100:osf=s16:dither_method=triangular", "-ac", "2",
+		"-c:a", codec, "-f", f, dst).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

@@ -162,3 +162,66 @@ func (l *Library) UnusedThumbs() []string {
 	}
 	return out
 }
+
+// AlbumEdit rewrites a whole album in one go. Tracks are given in the new order; their track
+// numbers become 1..n. Cover replaces the album cover (nil keeps it); ClearCover removes it.
+type AlbumEdit struct {
+	Tracks     []AlbumTrack
+	Album      string
+	Artist     string
+	Cover      []byte
+	ClearCover bool
+}
+
+// AlbumTrack is one track of an AlbumEdit.
+type AlbumTrack struct {
+	ID    int
+	Title string
+}
+
+// EditAlbum applies an AlbumEdit (tags, order, cover). Call Commit afterwards.
+func (l *Library) EditAlbum(e AlbumEdit) error {
+	if len(e.Tracks) == 0 {
+		return fmt.Errorf("曲がありません")
+	}
+	artist, err := NormalizeArtist(e.Artist)
+	if err != nil {
+		return err
+	}
+	first, ok := l.DB.Tracks[e.Tracks[0].ID]
+	if !ok {
+		return fmt.Errorf("曲ID %d はありません", e.Tracks[0].ID)
+	}
+	oldPics, hadPics := l.DB.AlbumPics[first.AlbumKey()]
+	for i, tr := range e.Tracks {
+		if _, ok := l.DB.Tracks[tr.ID]; !ok {
+			return fmt.Errorf("曲ID %d はありません", tr.ID)
+		}
+		title, album, no := tr.Title, e.Album, i+1
+		if strings.TrimSpace(title) == "" {
+			title = l.DB.Tracks[tr.ID].Title
+		}
+		if err := l.SetTags(tr.ID, TagEdit{Title: &title, Artist: &artist, Album: &album, TrackNo: &no}); err != nil {
+			return err
+		}
+		switch {
+		case e.Cover != nil:
+			err = l.SetTrackCover(tr.ID, e.Cover)
+		case e.ClearCover:
+			err = l.SetTrackCover(tr.ID, nil)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	newKey := l.DB.Tracks[e.Tracks[0].ID].AlbumKey()
+	switch {
+	case e.Cover != nil:
+		return l.SetAlbumThumbs(e.Tracks[0].ID, e.Cover)
+	case e.ClearCover:
+		delete(l.DB.AlbumPics, newKey)
+	case hadPics:
+		l.DB.AlbumPics[newKey] = oldPics // keep the thumbnails when the album is renamed
+	}
+	return nil
+}

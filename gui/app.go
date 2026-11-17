@@ -146,13 +146,17 @@ type QueueItem struct {
 	Mode       string `json:"mode"`
 	Cover      string `json:"cover"` // preview data URL
 	Error      string `json:"error"`
+	Dir        string `json:"dir"`        // folder of the file
+	Folder     string `json:"folder"`     // folder name (default album name for dropped folders)
+	FromFolder bool   `json:"fromFolder"` // the file came from a dropped folder
+	TrackNo    int    `json:"trackNo"`    // track number from the tags
 }
 
 var audioExts = map[string]bool{".mp3": true, ".m4a": true, ".mp4": true, ".aac": true, ".opus": true, ".ogg": true,
 	".webm": true, ".flac": true, ".wav": true, ".aif": true, ".aiff": true, ".wma": true, ".alac": true}
 
-func expand(paths []string) []string {
-	var out []string
+func expand(paths []string) (out []string, fromFolder map[string]bool) {
+	fromFolder = map[string]bool{}
 	for _, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {
@@ -170,9 +174,12 @@ func expand(paths []string) []string {
 			return nil
 		})
 		sort.Strings(files)
+		for _, f := range files {
+			fromFolder[f] = true
+		}
 		out = append(out, files...)
 	}
-	return out
+	return out, fromFolder
 }
 
 func preview(b []byte) string {
@@ -192,8 +199,10 @@ func (a *App) ProbeFiles(paths []string) []QueueItem {
 		return []QueueItem{{ID: "err", Error: err.Error()}}
 	}
 	out := []QueueItem{}
-	for _, p := range expand(paths) {
-		it := QueueItem{ID: strconv.FormatInt(a.nextID.Add(1), 10), Path: p, FileName: filepath.Base(p)}
+	files, fromFolder := expand(paths)
+	for _, p := range files {
+		it := QueueItem{ID: strconv.FormatInt(a.nextID.Add(1), 10), Path: p, FileName: filepath.Base(p),
+			Dir: filepath.Dir(p), Folder: filepath.Base(filepath.Dir(p)), FromFolder: fromFolder[p]}
 		in, err := media.Probe(a.ctx, p)
 		if err != nil {
 			it.Error = err.Error()
@@ -206,6 +215,7 @@ func (a *App) ProbeFiles(paths []string) []QueueItem {
 		}
 		it.Album, it.Genre = in.Tag("album"), in.Tag("genre")
 		it.DurationMs = int64(in.Duration * 1000)
+		it.TrackNo = in.TrackNo()
 		it.Codec, it.SampleRate = in.Codec, in.SampleRate
 		pl := core.Plan(in, false)
 		it.Convert, it.Reason, it.Mode = pl.Convert, pl.Reason, pl.Mode
@@ -269,12 +279,14 @@ func (a *App) ArtistWidth(name string) int { return core.DisplayWidth(strings.Tr
 // ---- transfer / delete ----
 
 type TransferItem struct {
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Title  string `json:"title"`
-	Artist string `json:"artist"`
-	Album  string `json:"album"`
-	Genre  string `json:"genre"`
+	ID       string `json:"id"`
+	CoverKey string `json:"coverKey"` // key of the cover to use ("" = none)
+	TrackNo  int    `json:"trackNo"`
+	Path     string `json:"path"`
+	Title    string `json:"title"`
+	Artist   string `json:"artist"`
+	Album    string `json:"album"`
+	Genre    string `json:"genre"`
 }
 
 type Progress struct {
@@ -319,9 +331,10 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	for _, it := range items {
 		t, al, g := it.Title, it.Album, it.Genre
 		a.mu.Lock()
-		cover := a.covers[it.ID]
+		cover := a.covers[it.CoverKey]
 		a.mu.Unlock()
-		add = append(add, core.AddItem{Src: it.Path, Artist: it.Artist, Title: &t, Album: &al, Genre: &g, Cover: cover})
+		no := it.TrackNo
+		add = append(add, core.AddItem{Src: it.Path, Artist: it.Artist, Title: &t, Album: &al, Genre: &g, Cover: cover, TrackNo: &no})
 	}
 	results := lib.AddItems(a.ctx, add, core.AddOptions{}, func(i int, r core.AddResult) {
 		p := Progress{ItemID: items[i].ID, Index: i, Total: len(items), Status: "done", TrackID: r.ID, Message: r.Reason}
@@ -375,3 +388,81 @@ func (a *App) RemoveTracks(drive string, ids []int) error {
 func (a *App) ArtistMaxCols() int { return core.ArtistMaxCols }
 
 var _ = omg.MaxTrackID
+
+// ---- images ----
+
+// PickImage opens a file dialog for a picture and returns its path ("" if cancelled).
+func (a *App) PickImage() (string, error) {
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:   "ジャケット画像を選択",
+		Filters: []runtime.FileFilter{{DisplayName: "画像 (*.jpg;*.png;*.webp)", Pattern: "*.jpg;*.jpeg;*.png;*.webp"}},
+	})
+}
+
+// PreviewImage returns a small preview of a picture file as a data URL.
+func (a *App) PreviewImage(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if pv := preview(b); pv != "" {
+		return pv, nil
+	}
+	return "", errors.New("画像として読み込めませんでした")
+}
+
+// ---- album edit on the device ----
+
+type AlbumTrackEdit struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+}
+
+type AlbumEditRequest struct {
+	Tracks     []AlbumTrackEdit `json:"tracks"` // in the new order
+	Album      string           `json:"album"`
+	Artist     string           `json:"artist"`
+	CoverPath  string           `json:"coverPath"` // new cover picture ("" = keep)
+	ClearCover bool             `json:"clearCover"`
+}
+
+// EditAlbum renames an album, changes its artist, track order, titles and cover on the device.
+func (a *App) EditAlbum(drive string, req AlbumEditRequest) error {
+	if !a.busy.CompareAndSwap(false, true) {
+		return errors.New("別の処理を実行中です")
+	}
+	defer a.busy.Store(false)
+	if msg := a.CheckArtist(req.Artist); msg != "" {
+		return errors.New(msg)
+	}
+	e := core.AlbumEdit{Album: strings.TrimSpace(req.Album), Artist: req.Artist, ClearCover: req.ClearCover}
+	for _, t := range req.Tracks {
+		e.Tracks = append(e.Tracks, core.AlbumTrack{ID: t.ID, Title: t.Title})
+	}
+	if req.CoverPath != "" {
+		b, err := os.ReadFile(req.CoverPath)
+		if err != nil {
+			return err
+		}
+		e.Cover = b
+	}
+	d, err := device.Open(drive)
+	if err != nil {
+		return err
+	}
+	lib, err := core.Open(d)
+	if err != nil {
+		return err
+	}
+	root, err := device.BackupRoot()
+	if err != nil {
+		return err
+	}
+	if _, err := device.Backup(d, root); err != nil {
+		return err
+	}
+	if err := lib.EditAlbum(e); err != nil {
+		return err
+	}
+	return lib.Commit()
+}

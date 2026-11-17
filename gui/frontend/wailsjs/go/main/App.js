@@ -22,12 +22,24 @@ export function ClearCover(arg1) {
   return window['go']['main']['App']['ClearCover'](arg1);
 }
 
+export function EditAlbum(arg1, arg2) {
+  return window['go']['main']['App']['EditAlbum'](arg1, arg2);
+}
+
 export function GetLibrary(arg1) {
   return window['go']['main']['App']['GetLibrary'](arg1);
 }
 
 export function ListDevices() {
   return window['go']['main']['App']['ListDevices']();
+}
+
+export function PickImage() {
+  return window['go']['main']['App']['PickImage']();
+}
+
+export function PreviewImage(arg1) {
+  return window['go']['main']['App']['PreviewImage'](arg1);
 }
 
 export function ProbeFiles(arg1) {

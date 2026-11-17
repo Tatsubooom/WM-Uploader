@@ -16,7 +16,7 @@ func main() {
 	err := wails.Run(&options.App{
 		Title:     "WM-Uploader",
 		Width:     1180,
-		Height:    780,
+		Height:    700,
 		MinWidth:  900,
 		MinHeight: 560,
 		AssetServer: &assetserver.Options{

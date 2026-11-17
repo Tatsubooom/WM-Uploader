@@ -12,9 +12,15 @@ export function ChooseCover(arg1:string):Promise<string>;
 
 export function ClearCover(arg1:string):Promise<void>;
 
+export function EditAlbum(arg1:string,arg2:main.AlbumEditRequest):Promise<void>;
+
 export function GetLibrary(arg1:string):Promise<main.LibraryView>;
 
 export function ListDevices():Promise<Array<main.DeviceInfo>>;
+
+export function PickImage():Promise<string>;
+
+export function PreviewImage(arg1:string):Promise<string>;
 
 export function ProbeFiles(arg1:Array<string>):Promise<Array<main.QueueItem>>;
 

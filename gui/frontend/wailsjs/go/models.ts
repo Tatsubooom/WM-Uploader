@@ -33,6 +33,59 @@ export namespace core {
 
 export namespace main {
 	
+	export class AlbumTrackEdit {
+	    id: number;
+	    title: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AlbumTrackEdit(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	    }
+	}
+	export class AlbumEditRequest {
+	    tracks: AlbumTrackEdit[];
+	    album: string;
+	    artist: string;
+	    coverPath: string;
+	    clearCover: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AlbumEditRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tracks = this.convertValues(source["tracks"], AlbumTrackEdit);
+	        this.album = source["album"];
+	        this.artist = source["artist"];
+	        this.coverPath = source["coverPath"];
+	        this.clearCover = source["clearCover"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class DeviceInfo {
 	    drive: string;
 	    label: string;
@@ -100,8 +153,13 @@ export namespace main {
 	    sampleRate: number;
 	    convert: boolean;
 	    reason: string;
+	    mode: string;
 	    cover: string;
 	    error: string;
+	    dir: string;
+	    folder: string;
+	    fromFolder: boolean;
+	    trackNo: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new QueueItem(source);
@@ -121,12 +179,19 @@ export namespace main {
 	        this.sampleRate = source["sampleRate"];
 	        this.convert = source["convert"];
 	        this.reason = source["reason"];
+	        this.mode = source["mode"];
 	        this.cover = source["cover"];
 	        this.error = source["error"];
+	        this.dir = source["dir"];
+	        this.folder = source["folder"];
+	        this.fromFolder = source["fromFolder"];
+	        this.trackNo = source["trackNo"];
 	    }
 	}
 	export class TransferItem {
 	    id: string;
+	    coverKey: string;
+	    trackNo: number;
 	    path: string;
 	    title: string;
 	    artist: string;
@@ -140,6 +205,8 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
+	        this.coverKey = source["coverKey"];
+	        this.trackNo = source["trackNo"];
 	        this.path = source["path"];
 	        this.title = source["title"];
 	        this.artist = source["artist"];

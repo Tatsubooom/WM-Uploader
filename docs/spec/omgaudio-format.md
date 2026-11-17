@@ -297,3 +297,73 @@ SonicStage が持っている変換処理（`AuraPACAPI.dll` の `CAadTransfer_*
 | T5 | LPCM OMA（codec 4）が再生できるか | 16bit/44.1k の1曲を転送 |
 | T6 | AAC（.m4a を包んだもの）の再生と表示時間 | — |
 | T7 | 曲数が多いとき（>2048グループ、>4096曲）の挙動 | 生成したダミーデータで |
+
+---
+
+## 8. 実機テストの記録（2026-11-17）
+
+### T2/T3（合格）
+- 自前の DB 生成と OMA（MP3 44.1kHz、VBR はそのまま包む、AAC と opus は変換）で、4曲とも正しい速さで再生された。日本語の表示も問題なし。
+- FFmpeg の oma デマルチプレクサは、VBR の MP3 の長さを誤って推定する（JSymphonic のファイルでも同じ）。実機の表示は DB の値どおりで正しい。
+
+### アーティスト名の表示幅（実測）
+- 再生画面のアーティスト行は **全角6文字 / 半角12文字** まで。スクロールしない（スクロールするのはタイトル行だけ）。
+- → アプリでは「幅12（全角=2, 半角=1, East Asian Ambiguous=2）」を上限とし、超える名前は受け付けない。
+
+### T4 方式A（GEOB `OMG_FTHBL`）: **表示されず**
+- 128/160/240/500px のベースライン JPEG を、`02 | "image/jpeg\0" | "" | "OMG_FTHBL" | JPEG` の形で埋め込んだが、どれも表示されなかった。
+
+### T4 方式B の詳細（AuraPACAPI の逆アセンブル、0x6d23974f / 0x6d2b4c20）
+- 関数 `(groupItem, pictures[≤5])` は、各画像について次の処理をする。
+  1. 元画像の幅と高さを取得する（どちらも999以下でなければエラー）
+  2. パスを作る: `\OMGAUDIO\20Pcc\1GssssXX.JPG`
+     - `cc` = groupId(property 0x50018, ≤0xFFFF) & 0x1F を `%02X`
+     - `ssss` = groupId を `%04X`
+     - `1G` = デバイス側の値が1以下ならそのまま。それ以外は `'G'+(v>>4)`, `'G'+(v&15)`
+     - `XX` = 1枚目は `P0`、2枚目以降は `%d%d`
+  3. `\OMGAUDIO\20Pcc` を作り、元の JPEG を **加工せずにコピー**する
+  4. グループのプロパティに `"%03d%03d;20Pcc\1GssssXX.JPG"`（幅・高さ・相対パス）を設定する
+- PIC0 と PICP のどちらに書くかは未確定。実験で決める（PIC0 のみ / PICP のみ / 両方）。
+
+### T4 方式B（初回）: 表示されず
+- `PIC0` だけ、`PICP` だけ、両方（値は `"WWWHHH;20Pcc\1GssssP0.JPG"` 1つ）の3パターンとも表示されなかった。
+
+### 正しい形式（georgewoodall82/jsymphonic PR #2。NW-A808 の実機で表示を確認済み）
+- **OMA:** GEOB の MIME は `image/jpeg`、説明は **`OMG_FENCA1`**、中身は **200×200 のベースライン JPEG**。説明 `OMG_FTHBL` は別用途。
+- **アルバムのサムネイル:** 1アルバムにつき3枚（200/96/32px）
+  - `PICP = "200200;20Pxx\??iiiiP0.JPG"`
+  - `PIC0 = "096096;20Pxx\??iiii01.JPG|032032;20Pxx\??iiii02.JPG"`
+  - `??` はツリー番号を文字にしたもの（A80x の tree 36 なら `JM`。tree 01 なら SonicStage のパス生成は `1G` のまま）。
+- 参考: lvmxn/walkman-research（MIT）の日本向け S 系のダンプでは、`PICP`/`PIC0` は空だった。
+- 実験（2026-11-17）: 曲1と2は OMA の `OMG_FENCA1` だけ、曲3と4は `OMG_FENCA1` と `20P` の3サイズ・`PICP`/`PIC0`。
+
+## 9. 拡張レイアウト（SonicStage 形式）— 2026-11-17 実装
+
+- 現象: JSymphonic 形式（6ツリー、`A_WM` なし）だと、NW-S706F は **「Simple Mode」** で起動し、ジャケット欄には本体標準の画像（青地に白の WM マーク）が出る。
+- 原因（NW-A808 の解析と同じ）: 本体は `A_WM/AFMNTLOG.DAT` に記録された `01TREE01.DAT` と `04CNTINF.DAT` の更新時刻を、実際のファイルと比べている。食い違うか、ログがなければ Simple Mode になる。
+- 実装（`internal/omg/extended.go`, `mountlog.go`）
+  - `00GTRLST`: 0x36 要素、21 ツリー（01-04, 10-15, 22, 2D, 2E, 2F, 30-36）、GTLB ヘッダ `21, 0x04070000`、SYSB `D0000000`
+  - `02TREINF`: ツリー名（`AR_BOKMK1_PL` … `STD_TPE1_THUMBNAIL`）とキー
+  - ツリー 2F（評価）、30（ジャンル→アーティスト→アルバム）、31（年→アーティスト）、32-34（頭文字。74 グループを固定）、35（最近の転送）、**36（アーティスト→アルバム、`PICP`/`PIC0` 付き）**
+  - 本体が書くツリー（10-15, 2D, 2E, 35）は、既存の内容が存在する曲だけを参照していれば引き継ぐ
+  - `A_WM/EXCNTINF.DAT`（ARCI/ARCB 0x30）、`A_WM/EXCNTMTA.DAT`（EXCM/EXCB 0x2A0。TSOT/TSOA/TYER/TRCK/PCNT）
+  - コンテンツID（24 バイト、SonicStage と同じ形）を OMA EA3 ヘッダ +8、`05CIDLST`、`A_WM` の3か所でそろえる
+  - 最後に `01TREE01` と `04CNTINF`（および 07GTCHLG の対象ツリー）の mtime を2秒単位に丸めて設定し、読み戻した時刻を BCD で `AFMNTLOG`（DTBL、MLBL 1/3/4）と `07GTCHLG` に書く
+- 検証用: `research/tools/omgcheck.py <OMGAUDIO>`
+
+### 結果（2026-11-17）: **ジャケット表示に成功**
+- 拡張レイアウト + マウントログで Simple Mode が解消し、再生画面とアルバム一覧にジャケットが表示された。
+- 表示を確認した構成: OMA の GEOB `OMG_FENCA1`（200×200 ベースライン JPEG）+ ツリー36 のアルバムに `PICP=200200;20Pxx\JMiiiiP0.JPG`、`PIC0=096096;…01.JPG|032032;…02.JPG`（ファイルは3枚とも存在）。
+- どちらか一方だけで足りるかは未検証（曲3・4は OMA 側だけの状態で、表示されるかは未確認）。
+- 注意: Trend Micro Apex One の挙動監視が、`wmcli.exe` による JPG の連続削除で、プロセスの強制終了と実行ファイルの隔離を行った。→ 画像は上書き・削除せず、新しい名前で書く方針にする。
+
+### T5 リニア PCM（2026-11-17）: **再生不可**
+- 44.1kHz/16bit/ステレオの PCM を codec 0x04 で包み、3通り（props `04000000` BE、`04002400` BE、`04000000` LE）を試した。3つとも本体が「再生不可」と表示した。
+- NW-S706F の公式対応形式にも LPCM はない。→ **この機種でロスレスにできるのは ATRAC Advanced Lossless だけで、自前では作れない。** FLAC/WAV などは非可逆（MP3 320kbps。AAC は T6 で検証予定）に変換する。
+- 実験用のコード（`AddOptions.Lossless`, `wmcli add -lossless`）は残してあるが、使わない。
+
+### T6 AAC（2026-11-17）: **ADTS ストリームなら再生できる**
+- 4通りを試した。V1（ADTS、コピー）と V4（ADTS、AAC 320k に再エンコード）は再生できた。V2（MP4 の `mdat` の中身）と V3（MP4 丸ごと）は、再生すると曲の終わりまで飛び、しばらく固まった。
+- 形式: codec `02`、props `02 | u16(0x5000+kbps) | ch<<4 | srIdx`、EA3 固有部分 `u32 lengthMs | u32 ADTS フレーム数 | 0`、payload = ADTS。
+- 方針: AAC-LC 44.1kHz（YouTube の m4a など）は再エンコードせずに ADTS に包み直す。それ以外（opus、FLAC/WAV、44.1kHz 以外）は AAC-LC 320kbps / 44.1kHz に変換する（`wmcli add -mp3` で MP3 320 も選べる）。
+- 未確認: 音が正常か（ユーザーが音を出せない環境だったため、再生できることだけを確認）。48kHz の AAC は MP3 と同じく念のため変換する。

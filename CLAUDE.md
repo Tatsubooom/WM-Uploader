@@ -33,10 +33,23 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 実機の初回バックアップ: `backup/walkman_20261116_204839/`（git対象外）。JSymphonicで1曲転送済みの状態。
 - SonicStageのDB書き込み本体は `AuraPACAPI.dll`（`CkoDeviceFormatFrank`）。
 - ジャケットの候補は2つ。A: OMAのea3にGEOB `OMG_FTHBL`（image/jpeg）を埋め込む。B: `OMGAUDIO\20Pxx\*.JPG` を置き、03GINF01の `PICP`/`PIC0` から参照する。どちらが使えるかは実機テストで決める。
-- ロスレス: ATRAC Advanced Losslessは自前では書けない。SonicStageには `WavPcm_to_OmbPcm`（LPCMをOMAに包む）があるので、この機種がLPCMを再生できるか実機で試す。
+- ロスレス: ATRAC Advanced Losslessは自前では書けない。**リニアPCM（codec 4）は実機で再生不可（3通りのヘッダで確認、2026-11-17）。** ロスレス音源は MP3 320kbps に変換する（AAC 320 は T6 で検証予定）。
 - DBの文字列は1フィールド61 UTF-16コード単位まで。
 - **MP3は44.1kHzだけが正しく再生される（実機で確認済み）。** 48kHzは遅く低く鳴り、fileProps[3]を書き換えても直らない。44.1kHz以外は必ず変換してから転送する。
 - 実機の現在の状態: 曲ID 1 は44.1kHz/CBR256に差し替えた検証用のOMA。元の状態は `backup/walkman_20261116_212053/` にある。
 
+## 実装状況
+- `cmd/wmcli`: devices / ls / add / rm / backup / backups / restore。`go build -o build/bin/wmcli.exe ./cmd/wmcli`
+- `internal/omg`: DB の読み書き（JSymphonic が書いた実機 DB と、決定的に作れる 11 ファイルはバイト単位で一致）
+- `internal/oma`: ea3 タグ・EA3 ヘッダ・MP3 解析。`internal/media`: ffprobe/ffmpeg。`internal/device`: 検出・バックアップ・復元。`internal/core`: 転送・削除
+- バックアップは `%LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\`（OMA はプールして重複コピーしない）
+- 既存 DB の `00GTRLST` SYSB の値は引き継ぐ（JSymphonic の符号バグで 0xD1010100 になっている。新規は 0xD0000000）
+
+- GUI: `gui/`（Wails v2 + React/TS）。`cd gui && wails build` で `gui/build/bin/WM-Uploader.exe` ができる。ドラッグ＆ドロップで転送、ジャケットを自動で探す、曲ごとにタグを編集できる。
+- 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
+
 ## 注意
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。
+- アーティスト名は幅12まで（全角6 / 半角12。実機の再生画面で実測）。`wmcli add -artist` で指定し、省略すると `Unknown`。ファイルのタグにあるアーティスト名は使わない。
+- **ジャケット表示に成功（2026-11-17）。** 必要だったのは SonicStage 形式の拡張レイアウト（21ツリー、ツリー36、`A_WM`、マウントログ `AFMNTLOG.DAT`）。JSymphonic 形式だと本体が Simple Mode になり、ジャケットが出ない。画像は OMA の GEOB `OMG_FENCA1`（200px）と `20Pxx\JMiiii{P0,01,02}.JPG`（200/96/32）を ツリー36 の PICP/PIC0 から参照する。
+- Trend Micro Apex One が、`wmcli.exe` による JPG の連続削除を検知してプロセスを止め、exe を隔離した。画像ファイルは消さずに新しい名前で書くこと。

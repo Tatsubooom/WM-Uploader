@@ -1,0 +1,52 @@
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --panel-2: #f8f9fb;
+  --border: #e3e6ea;
+  --text: #1c1f24;
+  --muted: #6b7280;
+  --accent: #e8590c;
+  --accent-weak: #fff1e8;
+  --ok: #2b8a3e;
+  --danger: #c92a2a;
+  --danger-weak: #fff0f0;
+  --warn: #b35c00;
+  --warn-weak: #fff6e6;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --panel: #1d2026;
+    --panel-2: #23272e;
+    --border: #2e333b;
+    --text: #e8eaed;
+    --muted: #9aa1ab;
+    --accent: #ff8a3d;
+    --accent-weak: #3a2414;
+    --ok: #51cf66;
+    --danger: #ff6b6b;
+    --danger-weak: #3a1a1a;
+    --warn: #ffb84d;
+    --warn-weak: #3a2c12;
+    --shadow: none;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input, button { font: inherit; color: inherit; }

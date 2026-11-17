@@ -1,0 +1,316 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import './App.css'
+import {
+  ClearCover, GetLibrary, ListDevices, MoveTracks, ProbeFiles, RemoveTracks, SetAlbumCover, SetCoverFromFile,
+  TrackCover, Transfer,
+} from '../wailsjs/go/main/App'
+import { main } from '../wailsjs/go/models'
+import { EventsOn, OnFileDrop, OnFileDropOff } from '../wailsjs/runtime/runtime'
+import AlbumEditor, { DeviceAlbum } from './AlbumEditor'
+import LibraryPane, { albumKey, coverOrder, deviceAlbums } from './LibraryPane'
+import QueuePane from './QueuePane'
+import { ARTIST_MAX, IMAGE_EXT, QAlbum, QTrack, albumCover, fmtBytes, fmtMs, groupIntoAlbums } from './util'
+
+type Progress = {
+  itemId: string; index: number; total: number
+  status: 'done' | 'error' | 'commit' | 'backup'; message: string; trackId: number
+}
+
+export default function App() {
+  const [devices, setDevices] = useState<main.DeviceInfo[]>([])
+  const [drive, setDrive] = useState('')
+  const [lib, setLib] = useState<main.LibraryView | null>(null)
+  const [covers, setCovers] = useState<Record<string, string>>({}) // album key -> cover
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [queue, setQueue] = useState<QAlbum[]>([])
+  const [busy, setBusy] = useState('')
+  const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null)
+  const [toast, setToast] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [editing, setEditing] = useState<DeviceAlbum | null>(null)
+  const editorDrop = useRef<((path: string) => void) | null>(null)
+  const driveRef = useRef('')
+  driveRef.current = drive
+
+  const notify = (kind: 'ok' | 'error', text: string) => {
+    setToast({ kind, text })
+    window.setTimeout(() => setToast(t => (t?.text === text ? null : t)), kind === 'ok' ? 4000 : 9000)
+  }
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      const ds = await ListDevices()
+      setDevices(ds)
+      setDrive(d => (ds.some(x => x.drive === d) ? d : ds[0]?.drive ?? ''))
+      if (ds.length === 0) setLib(null)
+    } catch (e) {
+      notify('error', String(e))
+    }
+  }, [])
+
+  const refreshLibrary = useCallback(async (d: string) => {
+    if (!d) return
+    try {
+      const v = await GetLibrary(d)
+      setLib(v)
+      setSelected(new Set())
+      // album cover = the cover of its lowest-numbered track that has one
+      const next: Record<string, string> = {}
+      for (const a of deviceAlbums(v, {})) {
+        for (const t of coverOrder(a.tracks)) {
+          let url = ''
+          try { url = await TrackCover(d, t.id) } catch { /* no cover */ }
+          if (url) { next[albumKey(a)] = url; break }
+        }
+      }
+      setCovers(next)
+    } catch (e) {
+      setLib(null)
+      notify('error', String(e))
+    }
+  }, [])
+
+  useEffect(() => { refreshDevices() }, [refreshDevices])
+  useEffect(() => { refreshLibrary(drive) }, [drive, refreshLibrary])
+  useEffect(() => {
+    const t = window.setInterval(refreshDevices, 4000)
+    return () => window.clearInterval(t)
+  }, [refreshDevices])
+
+  const addFiles = useCallback(async (paths: string[]) => {
+    setBusy('ファイルを解析中…')
+    try {
+      const items = await ProbeFiles(paths)
+      const errs = items.filter(i => i.error)
+      if (errs.length) notify('error', `${errs.length} 件を読み込めませんでした: ${errs[0].fileName || ''} ${errs[0].error}`)
+      setQueue(q => groupIntoAlbums(q, items.filter(i => !i.error)))
+    } finally {
+      setBusy('')
+    }
+  }, [])
+
+  // Window-level file drop: pictures on an album (queue) or on the editor become its cover,
+  // everything else is added to the queue.
+  useEffect(() => {
+    OnFileDrop((x, y, paths) => {
+      setDragging(false)
+      const target = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest('[data-cover-drop]') as HTMLElement | null
+      const images = paths.filter(p => IMAGE_EXT.test(p))
+      if (images.length === 1 && paths.length === 1) {
+        const where = target?.dataset.coverDrop ?? (editorDrop.current ? 'editor' : '')
+        if (where === 'editor' && editorDrop.current) { editorDrop.current(images[0]); return }
+        if (where.startsWith('dev:')) {
+          const id = Number(where.slice(4))
+          setBusy('ジャケットを書き込み中…')
+          SetAlbumCover(driveRef.current, id, images[0])
+            .then(() => { notify('ok', 'ジャケットを変更しました'); return refreshLibrary(driveRef.current) })
+            .catch(e => notify('error', String(e)))
+            .finally(() => setBusy(''))
+          return
+        }
+        if (where.startsWith('album:')) {
+          const gid = where.slice(6)
+          SetCoverFromFile(where, images[0])
+            .then(url => setQueue(q => q.map(a => (a.gid === gid ? { ...a, coverKey: where, coverUrl: url } : a))))
+            .catch(e => notify('error', String(e)))
+          return
+        }
+        notify('error', '画像は、アルバムの画像の上にドロップしてください')
+        return
+      }
+      const audio = paths.filter(p => !IMAGE_EXT.test(p))
+      if (audio.length && !editorDrop.current) addFiles(audio)
+    }, false)
+    const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const over = (e: DragEvent) => { if (isFiles(e)) { e.preventDefault(); setDragging(true) } }
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setDragging(false) }
+    const drop = () => setDragging(false)
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    return () => {
+      OnFileDropOff()
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+    }
+  }, [addFiles, refreshLibrary])
+
+  useEffect(() => EventsOn('transfer:progress', (p: Progress) => {
+    if (p.status === 'backup' || p.status === 'commit') {
+      setProgress(pr => ({ done: pr?.done ?? 0, total: p.total, label: p.message }))
+      return
+    }
+    setProgress(pr => ({ done: (pr?.done ?? 0) + 1, total: p.total, label: `転送中 ${p.index + 1}/${p.total}` }))
+    setQueue(q => q.map(a => ({
+      ...a,
+      tracks: a.tracks.map(t => (t.id === p.itemId
+        ? { ...t, state: p.status === 'error' ? 'error' : 'done', stateMsg: p.message } as QTrack : t)),
+    })))
+  }), [])
+
+  const removeTrack = (t: QTrack) => {
+    ClearCover(t.id)
+    setQueue(q => q.map(a => ({ ...a, tracks: a.tracks.filter(x => x.id !== t.id) })).filter(a => a.tracks.length > 0))
+  }
+
+  const pendingAlbums = queue.map(a => ({ ...a, tracks: a.tracks.filter(t => t.state !== 'done') })).filter(a => a.tracks.length)
+  const pendingCount = pendingAlbums.reduce((s, a) => s + a.tracks.length, 0)
+  const pendingMs = pendingAlbums.reduce((s, a) => s + a.tracks.reduce((x, t) => x + t.durationMs, 0), 0)
+  const problems = pendingAlbums.filter(a => a.artistWidth > ARTIST_MAX || a.tracks.some(t => !t.title.trim()))
+
+  const doTransfer = async () => {
+    if (!drive || pendingCount === 0) return
+    const items: main.TransferItem[] = []
+    for (const a of pendingAlbums) {
+      const cover = albumCover(a)
+      a.tracks.forEach((t, i) => items.push(main.TransferItem.createFrom({
+        id: t.id, path: t.path, title: t.title, artist: a.artist, album: a.name, genre: t.genre,
+        trackNo: queue.find(q => q.gid === a.gid)!.tracks.findIndex(x => x.id === t.id) + 1 || i + 1,
+        coverKey: cover.key,
+      })))
+    }
+    setBusy('転送中…')
+    setProgress({ done: 0, total: items.length, label: '準備中…' })
+    try {
+      const msg = await Transfer(drive, items)
+      notify('ok', `${msg}。抜くときは「ハードウェアの安全な取り外し」を使ってください。`)
+      await refreshLibrary(drive)
+    } catch (e) {
+      notify('error', String(e))
+    } finally {
+      setBusy('')
+      setProgress(null)
+    }
+  }
+
+  const doDelete = async () => {
+    setConfirmDelete(false)
+    setBusy('削除中…')
+    try {
+      await RemoveTracks(drive, [...selected])
+      notify('ok', `${selected.size} 曲を削除しました`)
+      await refreshLibrary(drive)
+    } catch (e) {
+      notify('error', String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const moveTracks = async (ids: number[], target: DeviceAlbum) => {
+    setBusy('曲を移動中…')
+    try {
+      await MoveTracks(drive, ids, target.tracks[0].id)
+      notify('ok', `${ids.length} 曲を「${target.album || 'Unknown Album'}」へ移動しました`)
+      await refreshLibrary(drive)
+    } catch (e) {
+      notify('error', String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const libAlbums = useMemo(() => deviceAlbums(lib, covers), [lib, covers])
+  const dev = devices.find(d => d.drive === drive)
+  const usedRatio = dev && dev.totalBytes > 0 ? 1 - dev.freeBytes / dev.totalBytes : 0
+
+  return (
+    <div className="app">
+      <header className="top">
+        <div className="brand">WM-Uploader</div>
+        <div className="device">
+          {devices.length === 0 ? (
+            <span className="muted">Walkman が接続されていません</span>
+          ) : (
+            <>
+              <select value={drive} onChange={e => setDrive(e.target.value)}>
+                {devices.map(d => <option key={d.drive} value={d.drive}>{d.drive} {d.label || 'WALKMAN'}</option>)}
+              </select>
+              {dev && (
+                <div className="capacity" title={`空き ${fmtBytes(dev.freeBytes)} / ${fmtBytes(dev.totalBytes)}`}>
+                  <div className="bar"><div style={{ width: `${(usedRatio * 100).toFixed(1)}%` }} /></div>
+                  <span className="muted">空き {fmtBytes(dev.freeBytes)}</span>
+                </div>
+              )}
+              {lib && <span className="muted">{libAlbums.length} アルバム・{lib.tracks.length} 曲・{fmtMs(lib.totalMs)}</span>}
+            </>
+          )}
+        </div>
+        <button className="ghost" onClick={() => { refreshDevices(); refreshLibrary(drive) }} disabled={!!busy}>更新</button>
+      </header>
+
+      <main className="panes">
+        <section className="pane">
+          <div className="pane-head">
+            <h2>Walkman のアルバム</h2>
+            <div className="spacer" />
+            {selected.size > 0 && (
+              <button className="danger" onClick={() => setConfirmDelete(true)} disabled={!!busy}>{selected.size} 曲を削除</button>
+            )}
+          </div>
+          <LibraryPane lib={lib} albums={libAlbums} selected={selected} setSelected={setSelected}
+            onEdit={setEditing} onMove={moveTracks} busy={!!busy} />
+        </section>
+
+        <section className={`pane queue ${dragging ? 'drag' : ''}`}>
+          <div className="pane-head">
+            <h2>転送キュー</h2>
+            <span className="muted">{pendingAlbums.length} アルバム・{pendingCount} 曲・{fmtMs(pendingMs)}</span>
+            <div className="spacer" />
+            {queue.length > 0 && (
+              <button className="ghost" disabled={!!busy}
+                onClick={() => { queue.forEach(a => { ClearCover(`album:${a.gid}`); a.tracks.forEach(t => ClearCover(t.id)) }); setQueue([]) }}>
+                クリア
+              </button>
+            )}
+          </div>
+          <QueuePane albums={queue} setAlbums={setQueue} busy={!!busy} dragging={dragging} onRemoveTrack={removeTrack} />
+          <div className="footer">
+            {progress ? (
+              <div className="progress">
+                <div className="bar"><div style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} /></div>
+                <span className="muted">{progress.label}</span>
+              </div>
+            ) : (
+              <span className={problems.length ? 'err' : 'muted'}>
+                {problems.length > 0 ? `アーティスト名が長すぎるか、タイトルが空のアルバムが ${problems.length} 件あります` : busy}
+              </span>
+            )}
+            <div className="spacer" />
+            <button className="primary" onClick={doTransfer} disabled={!drive || pendingCount === 0 || problems.length > 0 || !!busy}>
+              Walkman に転送（{pendingCount} 曲）
+            </button>
+          </div>
+          {dragging && <div className="drop-overlay">ドロップしてキューに追加</div>}
+        </section>
+      </main>
+
+      {editing && (
+        <AlbumEditor drive={drive} album={editing}
+          registerCoverDrop={f => { editorDrop.current = f }}
+          onError={msg => notify('error', msg)}
+          onClose={(changed, msg) => {
+            setEditing(null)
+            if (msg) notify('ok', msg)
+            if (changed) refreshLibrary(drive)
+          }} />
+      )}
+      {confirmDelete && (
+        <div className="modal-bg" onClick={() => setConfirmDelete(false)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <h3>{selected.size} 曲を Walkman から削除しますか？</h3>
+            <p className="muted">削除の前に自動でバックアップを取ります。</p>
+            <div className="modal-actions">
+              <div className="spacer" />
+              <button className="ghost" onClick={() => setConfirmDelete(false)}>キャンセル</button>
+              <button className="danger" onClick={doDelete}>削除する</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {toast && <div className={`toast ${toast.kind}`} onClick={() => setToast(null)}>{toast.text}</div>}
+    </div>
+  )
+}

@@ -34,6 +34,10 @@ export function ListDevices() {
   return window['go']['main']['App']['ListDevices']();
 }
 
+export function MoveTracks(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MoveTracks'](arg1, arg2, arg3);
+}
+
 export function PickImage() {
   return window['go']['main']['App']['PickImage']();
 }
@@ -48,6 +52,10 @@ export function ProbeFiles(arg1) {
 
 export function RemoveTracks(arg1, arg2) {
   return window['go']['main']['App']['RemoveTracks'](arg1, arg2);
+}
+
+export function SetAlbumCover(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetAlbumCover'](arg1, arg2, arg3);
 }
 
 export function SetCoverFromFile(arg1, arg2) {

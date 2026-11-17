@@ -18,6 +18,8 @@ export function GetLibrary(arg1:string):Promise<main.LibraryView>;
 
 export function ListDevices():Promise<Array<main.DeviceInfo>>;
 
+export function MoveTracks(arg1:string,arg2:Array<number>,arg3:number):Promise<void>;
+
 export function PickImage():Promise<string>;
 
 export function PreviewImage(arg1:string):Promise<string>;
@@ -25,6 +27,8 @@ export function PreviewImage(arg1:string):Promise<string>;
 export function ProbeFiles(arg1:Array<string>):Promise<Array<main.QueueItem>>;
 
 export function RemoveTracks(arg1:string,arg2:Array<number>):Promise<void>;
+
+export function SetAlbumCover(arg1:string,arg2:number,arg3:string):Promise<void>;
 
 export function SetCoverFromFile(arg1:string,arg2:string):Promise<string>;
 

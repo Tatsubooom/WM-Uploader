@@ -466,3 +466,43 @@ func (a *App) EditAlbum(drive string, req AlbumEditRequest) error {
 	}
 	return lib.Commit()
 }
+
+func (a *App) withLibrary(drive string, f func(*core.Library) error) error {
+	if !a.busy.CompareAndSwap(false, true) {
+		return errors.New("別の処理を実行中です")
+	}
+	defer a.busy.Store(false)
+	d, err := device.Open(drive)
+	if err != nil {
+		return err
+	}
+	lib, err := core.Open(d)
+	if err != nil {
+		return err
+	}
+	root, err := device.BackupRoot()
+	if err != nil {
+		return err
+	}
+	if _, err := device.Backup(d, root); err != nil {
+		return err
+	}
+	if err := f(lib); err != nil {
+		return err
+	}
+	return lib.Commit()
+}
+
+// MoveTracks moves tracks on the device into the album of track target.
+func (a *App) MoveTracks(drive string, ids []int, target int) error {
+	return a.withLibrary(drive, func(l *core.Library) error { return l.MoveTracks(ids, target) })
+}
+
+// SetAlbumCover sets a picture file as the cover of the album of track id on the device.
+func (a *App) SetAlbumCover(drive string, id int, path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return a.withLibrary(drive, func(l *core.Library) error { return l.SetAlbumCover(id, b) })
+}

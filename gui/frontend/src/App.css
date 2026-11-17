@@ -159,3 +159,9 @@ select.move {
 .editor-fields .row input { flex: 1; }
 .editor-tracks { overflow-y: auto; max-height: 40vh; border: 1px solid var(--border); border-radius: 8px; }
 .modal-actions { align-items: center; }
+
+/* device albums: drag targets, cover drop */
+.album.drop-into { outline: 2px solid var(--accent); outline-offset: -1px; }
+.dev-cover { flex: none; }
+.track .handle { cursor: grab; color: var(--muted); letter-spacing: -2px; font-size: 11px; }
+.track[draggable="true"] { cursor: grab; }

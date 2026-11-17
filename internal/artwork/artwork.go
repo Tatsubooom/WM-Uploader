@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"image/jpeg"
 	_ "image/png" // decoders
 	"os"
@@ -35,6 +36,37 @@ func Prepare(src []byte, size, quality int) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// PrepareFramed is Prepare plus a 1-pixel white frame, so the picture stands out on the
+// player's black OLED screen.
+func PrepareFramed(src []byte, size, quality int) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(src))
+	if err != nil {
+		return nil, fmt.Errorf("artwork: %w", err)
+	}
+	dst := square(img, size)
+	white := color.RGBA{255, 255, 255, 255}
+	for i := 0; i < size; i++ {
+		dst.Set(i, 0, white)
+		dst.Set(i, size-1, white)
+		dst.Set(0, i, white)
+		dst.Set(size-1, i, white)
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func square(img image.Image, size int) *image.RGBA {
+	b := img.Bounds()
+	side := min(b.Dx(), b.Dy())
+	crop := image.Rect(0, 0, side, side).Add(image.Pt(b.Min.X+(b.Dx()-side)/2, b.Min.Y+(b.Dy()-side)/2))
+	dst := image.NewRGBA(image.Rect(0, 0, size, size))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, crop, draw.Src, nil)
+	return dst
 }
 
 // PrepareFile is Prepare for a file on disk.

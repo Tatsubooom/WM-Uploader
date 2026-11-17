@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import {
-  ClearCover, GetLibrary, ListDevices, ProbeFiles, RemoveTracks, SetCoverFromFile, TrackCover, Transfer,
+  ClearCover, GetLibrary, ListDevices, MoveTracks, ProbeFiles, RemoveTracks, SetAlbumCover, SetCoverFromFile,
+  TrackCover, Transfer,
 } from '../wailsjs/go/main/App'
 import { main } from '../wailsjs/go/models'
 import { EventsOn, OnFileDrop, OnFileDropOff } from '../wailsjs/runtime/runtime'
 import AlbumEditor, { DeviceAlbum } from './AlbumEditor'
-import LibraryPane, { deviceAlbums } from './LibraryPane'
+import LibraryPane, { albumKey, coverOrder, deviceAlbums } from './LibraryPane'
 import QueuePane from './QueuePane'
 import { ARTIST_MAX, IMAGE_EXT, QAlbum, QTrack, albumCover, fmtBytes, fmtMs, groupIntoAlbums } from './util'
 
@@ -19,7 +20,7 @@ export default function App() {
   const [devices, setDevices] = useState<main.DeviceInfo[]>([])
   const [drive, setDrive] = useState('')
   const [lib, setLib] = useState<main.LibraryView | null>(null)
-  const [covers, setCovers] = useState<Record<number, string>>({})
+  const [covers, setCovers] = useState<Record<string, string>>({}) // album key -> cover
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [queue, setQueue] = useState<QAlbum[]>([])
   const [busy, setBusy] = useState('')
@@ -29,6 +30,8 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState<DeviceAlbum | null>(null)
   const editorDrop = useRef<((path: string) => void) | null>(null)
+  const driveRef = useRef('')
+  driveRef.current = drive
 
   const notify = (kind: 'ok' | 'error', text: string) => {
     setToast({ kind, text })
@@ -52,13 +55,14 @@ export default function App() {
       const v = await GetLibrary(d)
       setLib(v)
       setSelected(new Set())
-      const next: Record<number, string> = {}
-      const seen = new Set<string>()
-      for (const t of v.tracks) {
-        const k = `${t.artist}\u0000${t.album}`
-        if (seen.has(k)) continue
-        seen.add(k)
-        try { next[t.id] = await TrackCover(d, t.id) } catch { /* no cover */ }
+      // album cover = the cover of its lowest-numbered track that has one
+      const next: Record<string, string> = {}
+      for (const a of deviceAlbums(v, {})) {
+        for (const t of coverOrder(a.tracks)) {
+          let url = ''
+          try { url = await TrackCover(d, t.id) } catch { /* no cover */ }
+          if (url) { next[albumKey(a)] = url; break }
+        }
       }
       setCovers(next)
     } catch (e) {
@@ -96,6 +100,15 @@ export default function App() {
       if (images.length === 1 && paths.length === 1) {
         const where = target?.dataset.coverDrop ?? (editorDrop.current ? 'editor' : '')
         if (where === 'editor' && editorDrop.current) { editorDrop.current(images[0]); return }
+        if (where.startsWith('dev:')) {
+          const id = Number(where.slice(4))
+          setBusy('ジャケットを書き込み中…')
+          SetAlbumCover(driveRef.current, id, images[0])
+            .then(() => { notify('ok', 'ジャケットを変更しました'); return refreshLibrary(driveRef.current) })
+            .catch(e => notify('error', String(e)))
+            .finally(() => setBusy(''))
+          return
+        }
         if (where.startsWith('album:')) {
           const gid = where.slice(6)
           SetCoverFromFile(where, images[0])
@@ -103,7 +116,7 @@ export default function App() {
             .catch(e => notify('error', String(e)))
           return
         }
-        notify('error', '画像は、キューのアルバムかアルバム編集画面の上にドロップしてください')
+        notify('error', '画像は、アルバムの画像の上にドロップしてください')
         return
       }
       const audio = paths.filter(p => !IMAGE_EXT.test(p))
@@ -122,7 +135,7 @@ export default function App() {
       window.removeEventListener('dragleave', leave)
       window.removeEventListener('drop', drop)
     }
-  }, [addFiles])
+  }, [addFiles, refreshLibrary])
 
   useEffect(() => EventsOn('transfer:progress', (p: Progress) => {
     if (p.status === 'backup' || p.status === 'commit') {
@@ -186,6 +199,19 @@ export default function App() {
     }
   }
 
+  const moveTracks = async (ids: number[], target: DeviceAlbum) => {
+    setBusy('曲を移動中…')
+    try {
+      await MoveTracks(drive, ids, target.tracks[0].id)
+      notify('ok', `${ids.length} 曲を「${target.album || 'Unknown Album'}」へ移動しました`)
+      await refreshLibrary(drive)
+    } catch (e) {
+      notify('error', String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
   const libAlbums = useMemo(() => deviceAlbums(lib, covers), [lib, covers])
   const dev = devices.find(d => d.drive === drive)
   const usedRatio = dev && dev.totalBytes > 0 ? 1 - dev.freeBytes / dev.totalBytes : 0
@@ -225,7 +251,7 @@ export default function App() {
             )}
           </div>
           <LibraryPane lib={lib} albums={libAlbums} selected={selected} setSelected={setSelected}
-            onEdit={setEditing} busy={!!busy} />
+            onEdit={setEditing} onMove={moveTracks} busy={!!busy} />
         </section>
 
         <section className={`pane queue ${dragging ? 'drag' : ''}`}>

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/Tatsubooom/WM-Uploader/internal/artwork"
@@ -53,7 +54,7 @@ func (l *Library) SetTrackCover(id int, src []byte) error {
 	var jpg []byte
 	if src != nil {
 		var err error
-		if jpg, err = artwork.Prepare(src, oma.CoverSize, jpegQuality); err != nil {
+		if jpg, err = artwork.PrepareFramed(src, oma.CoverSize, jpegQuality); err != nil {
 			return err
 		}
 	}
@@ -113,7 +114,7 @@ func (l *Library) SetAlbumThumbs(id int, src []byte) error {
 	n := l.freeThumbNumber(id)
 	var vals []string
 	for _, ts := range thumbSizes {
-		jpg, err := artwork.Prepare(src, ts.size, jpegQuality)
+		jpg, err := artwork.PrepareFramed(src, ts.size, jpegQuality)
 		if err != nil {
 			return err
 		}
@@ -224,4 +225,98 @@ func (l *Library) EditAlbum(e AlbumEdit) error {
 		l.DB.AlbumPics[newKey] = oldPics // keep the thumbnails when the album is renamed
 	}
 	return nil
+}
+
+// albumTracks returns the tracks of an album ordered by track number (unnumbered last), then ID.
+func (l *Library) albumTracks(key string) []*omg.Track {
+	var ts []*omg.Track
+	for _, t := range l.DB.SortedTracks() {
+		if t.AlbumKey() == key {
+			ts = append(ts, t)
+		}
+	}
+	sort.SliceStable(ts, func(i, j int) bool {
+		a, b := ts[i].TrackNo, ts[j].TrackNo
+		if a == 0 {
+			a = 1 << 30
+		}
+		if b == 0 {
+			b = 1 << 30
+		}
+		return a < b
+	})
+	return ts
+}
+
+// fillAlbumThumbs gives every album without thumbnails the cover of its lowest-numbered track
+// that has one (the album list on the player shows only album thumbnails).
+func (l *Library) fillAlbumThumbs() error {
+	done := map[string]bool{}
+	for _, t := range l.DB.SortedTracks() {
+		key := t.AlbumKey()
+		if done[key] {
+			continue
+		}
+		done[key] = true
+		if _, ok := l.DB.AlbumPics[key]; ok {
+			continue
+		}
+		for _, at := range l.albumTracks(key) {
+			if c, err := l.TrackCover(at.ID); err == nil && c != nil {
+				if err := l.SetAlbumThumbs(at.ID, c); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// MoveTracks moves tracks into the album of track target (same album name and artist), numbered
+// after its last track. Call Commit afterwards.
+func (l *Library) MoveTracks(ids []int, target int) error {
+	tt, ok := l.DB.Tracks[target]
+	if !ok {
+		return fmt.Errorf("曲ID %d はありません", target)
+	}
+	album, artist := tt.Album, tt.Artist
+	next := 0
+	for _, t := range l.albumTracks(tt.AlbumKey()) {
+		next = max(next, t.TrackNo)
+	}
+	for _, id := range ids {
+		if id == target {
+			continue
+		}
+		t, ok := l.DB.Tracks[id]
+		if !ok {
+			return fmt.Errorf("曲ID %d はありません", id)
+		}
+		if t.AlbumKey() == tt.AlbumKey() {
+			continue
+		}
+		next++
+		no := next
+		if err := l.SetTags(id, TagEdit{Album: &album, Artist: &artist, TrackNo: &no}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetAlbumCover sets src as the cover of every track of the album of track id and as its album
+// thumbnails. Call Commit afterwards.
+func (l *Library) SetAlbumCover(id int, src []byte) error {
+	t, ok := l.DB.Tracks[id]
+	if !ok {
+		return fmt.Errorf("曲ID %d はありません", id)
+	}
+	ts := l.albumTracks(t.AlbumKey())
+	for _, at := range ts {
+		if err := l.SetTrackCover(at.ID, src); err != nil {
+			return err
+		}
+	}
+	return l.SetAlbumThumbs(ts[0].ID, src)
 }

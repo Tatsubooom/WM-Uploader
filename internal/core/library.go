@@ -73,6 +73,9 @@ func (l *Library) Commit() error {
 		if err := l.ensureContentIDs(); err != nil {
 			return err
 		}
+		if err := l.fillAlbumThumbs(); err != nil {
+			return err
+		}
 	}
 	files, err := omg.Generate(l.DB)
 	if err != nil {

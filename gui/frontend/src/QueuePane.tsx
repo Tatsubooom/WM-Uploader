@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArtistWidth, ChooseCover } from '../wailsjs/go/main/App'
 import MetaSearch from './MetaSearch'
-import { ARTIST_MAX, QAlbum, QTrack, TRACK_MIME, albumCover, fmtMs, modeLabel, newGid } from './util'
+import { QAlbum, artistLimitText, artistOver, limits, QTrack, TRACK_MIME, albumCover, fmtMs, modeLabel, newGid } from './util'
 
 type Props = {
   albums: QAlbum[]
@@ -70,8 +70,12 @@ export default function QueuePane({ albums, setAlbums, busy, dragging, onRemoveT
         <div className={`dropzone ${dragging ? 'active' : ''}`}>
           <div className="big">ここに曲やフォルダをドロップ</div>
           <div className="muted">フォルダは 1 つのアルバムに、バラの曲はタグのアルバム名ごとにまとまります。</div>
-          <div className="muted">YouTube の m4a（AAC）と 44.1kHz の MP3 はそのまま、それ以外は AAC 320kbps に変換して転送します。</div>
-          <div className="muted">ジャケットは埋め込み画像・同名の画像・cover.jpg を自動で使います。画像をアルバムにドロップすると差し替えられます。</div>
+          <div className="muted">{limits.aac
+            ? 'YouTube の m4a（AAC）と 44.1kHz の MP3 はそのまま、それ以外は AAC 320kbps に変換して転送します。'
+            : '44.1kHz の MP3 はそのまま、それ以外（AAC を含む）は MP3 320kbps に変換して転送します。この機種は AAC を転送しません。'}</div>
+          <div className="muted">{limits.covers
+            ? 'ジャケットは埋め込み画像・同名の画像・cover.jpg を自動で使います。画像をアルバムにドロップすると差し替えられます。'
+            : 'この機種はジャケットを表示できないので、画像は転送しません。'}</div>
         </div>
       </div>
     )
@@ -82,11 +86,12 @@ export default function QueuePane({ albums, setAlbums, busy, dragging, onRemoveT
       {albums.map(al => {
         const cover = albumCover(al)
         const ms = al.tracks.reduce((s, t) => s + t.durationMs, 0)
-        const over = al.artistWidth > ARTIST_MAX
+        const over = artistOver(al.artistWidth)
         return (
           <div className="qalbum" key={al.gid} data-cover-drop={`album:${al.gid}`}>
             <div className="qalbum-head">
-              <button className="cover big" title="クリックで画像を選択（画像をドロップしても変更できます）" disabled={busy}
+              <button className="cover big" disabled={busy || !limits.covers}
+                title={limits.covers ? 'クリックで画像を選択（画像をドロップしても変更できます）' : 'この機種はジャケットを表示できないので、画像は転送しません'}
                 onClick={async () => {
                   const url = await ChooseCover(`album:${al.gid}`)
                   if (url) update(al.gid, { coverKey: `album:${al.gid}`, coverUrl: url })
@@ -103,7 +108,7 @@ export default function QueuePane({ albums, setAlbums, busy, dragging, onRemoveT
                       update(al.gid, { artist: v })
                       update(al.gid, { artistWidth: await ArtistWidth(v) })
                     }} />
-                  <span className={`count ${over ? 'over' : ''}`} title="全角 6 文字 / 半角 12 文字まで">{al.artistWidth}/{ARTIST_MAX}</span>
+                  {limits.artistMax > 0 && <span className={`count ${over ? 'over' : ''}`} title={artistLimitText()}>{al.artistWidth}/{limits.artistMax}</span>}
                 </div>
                 <div className="row muted small">
                   <span>{al.tracks.length} 曲・{fmtMs(ms)}</span>

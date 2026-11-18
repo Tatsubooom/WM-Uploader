@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { core, main } from '../wailsjs/go/models'
 import { DeviceAlbum } from './AlbumEditor'
-import { fmtMs } from './util'
+import { fmtMs, limits } from './util'
 
 export const DEV_TRACK_MIME = 'application/x-wmu-devtrack'
 
@@ -68,7 +68,8 @@ export default function LibraryPane({ lib, albums, selected, setSelected, onEdit
               if (moving.length) onMove(moving, g)
             }}>
             <div className="album-head">
-              <div className="dev-cover" data-cover-drop={`dev:${g.tracks[0].id}`} title="画像をドロップするとジャケットを変更できます">
+              <div className="dev-cover" data-cover-drop={limits.covers ? `dev:${g.tracks[0].id}` : undefined}
+                title={limits.covers ? '画像をドロップするとジャケットを変更できます' : ''}>
                 {g.cover ? <img className="jacket" src={g.cover} alt="" /> : <div className="noimg">♪</div>}
               </div>
               <div className="album-meta">
@@ -100,7 +101,7 @@ export default function LibraryPane({ lib, albums, selected, setSelected, onEdit
           </div>
         )
       })}
-      {albums.length > 1 && <div className="hint muted">曲を別のアルバムへドラッグすると移動できます（チェックした曲はまとめて移動）。画像をアルバムの画像にドロップするとジャケットを変更できます。</div>}
+      {albums.length > 1 && <div className="hint muted">曲を別のアルバムへドラッグすると移動できます（チェックした曲はまとめて移動）。{limits.covers ? '画像をアルバムの画像にドロップするとジャケットを変更できます。' : ''}</div>}
     </div>
   )
 }

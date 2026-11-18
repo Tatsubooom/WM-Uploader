@@ -75,7 +75,8 @@ func cmdFetch(args []string, dir string, add, split bool, drive string, edit cor
 		artist = *edit.Artist
 	}
 	if add {
-		if _, err := core.NormalizeArtist(artist); err != nil {
+		// the model's own width limit is checked when transferring
+		if _, err := core.NormalizeArtistMax(artist, 0); err != nil {
 			return err
 		}
 		if err := media.Available(); err != nil {

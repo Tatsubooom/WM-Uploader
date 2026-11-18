@@ -46,6 +46,10 @@ export function EditAlbum(arg1, arg2) {
   return window['go']['main']['App']['EditAlbum'](arg1, arg2);
 }
 
+export function GenChoices() {
+  return window['go']['main']['App']['GenChoices']();
+}
+
 export function GetLibrary(arg1) {
   return window['go']['main']['App']['GetLibrary'](arg1);
 }
@@ -112,6 +116,10 @@ export function SetCoverFromFile(arg1, arg2) {
 
 export function SetCoverFromRelease(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetCoverFromRelease'](arg1, arg2, arg3);
+}
+
+export function SetGeneration(arg1, arg2) {
+  return window['go']['main']['App']['SetGeneration'](arg1, arg2);
 }
 
 export function SetPlaylistTracks(arg1, arg2, arg3) {

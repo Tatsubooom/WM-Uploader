@@ -32,13 +32,22 @@ func DisplayWidth(s string) int {
 }
 
 // NormalizeArtist trims the name, defaults it to Unknown, and checks the display width.
-func NormalizeArtist(s string) (string, error) {
+func NormalizeArtist(s string) (string, error) { return NormalizeArtistMax(s, ArtistMaxCols) }
+
+// NormalizeArtistMax is NormalizeArtist with a given width limit (0 = only the DB limit of 61 code units).
+func NormalizeArtistMax(s string, maxCols int) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return UnknownArtist, nil
 	}
-	if w := DisplayWidth(s); w > ArtistMaxCols {
-		return "", fmt.Errorf("アーティスト名 %q は幅 %d です（全角 6 文字 / 半角 12 文字まで）", s, w)
+	if maxCols == 0 {
+		if omg.TruncateUnits(s, omg.MaxTextUnits) != s {
+			return "", fmt.Errorf("アーティスト名 %q が長すぎます（%d 文字まで）", s, omg.MaxTextUnits)
+		}
+		return s, nil
+	}
+	if w := DisplayWidth(s); w > maxCols {
+		return "", fmt.Errorf("アーティスト名 %q は幅 %d です（全角 %d 文字 / 半角 %d 文字まで）", s, w, maxCols/2, maxCols)
 	}
 	return s, nil
 }

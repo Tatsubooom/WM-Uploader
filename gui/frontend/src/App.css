@@ -239,3 +239,15 @@ select.pl-add { background: var(--panel); border: 1px solid var(--border); borde
 .meta-map td { padding: 3px 8px; border-bottom: 1px solid var(--border); }
 .meta-map tr.unmatched td:first-child { color: var(--danger); }
 .meta-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+
+/* ---- player model / generation ---- */
+.model-chip { border: 1px solid var(--border); background: var(--panel-2); border-radius: 12px; padding: 2px 10px; font-size: 12px; }
+.model-chip.warn { border-color: var(--danger); color: var(--danger); }
+.gen-picker h3 { margin: 4px 0 8px; font-size: 15px; }
+.gen-list { display: grid; gap: 8px; margin: 10px 0; }
+.gen-choice {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+}
+.gen-choice.on { outline: 2px solid var(--accent); outline-offset: -1px; }
+.gen-choice:hover:not(:disabled) { background: var(--panel-2); }

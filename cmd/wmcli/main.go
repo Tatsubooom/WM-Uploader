@@ -22,7 +22,9 @@ import (
 const usage = `wmcli - NW-S706F 転送ツール
 
 使い方:
-  wmcli devices                       接続中の Walkman を一覧表示
+  wmcli devices                       接続中の Walkman を一覧表示（機種・世代つき）
+  wmcli info    [-d D:]               機種・世代と、使える機能を表示
+  wmcli gen     [-d D:] N             世代を指定して記憶する（4〜7。0 で自動判定に戻す）
   wmcli ls      [-d D:]               曲の一覧
   wmcli add     [-d D:] [-n] [-artist A] FILE...  曲を転送（-n: 予定だけ表示）
                 アーティスト名は全角6/半角12文字まで。省略すると Unknown
@@ -80,6 +82,10 @@ func main() {
 		err = cmdDevices()
 	case "ls":
 		err = withDevice(*drive, cmdLs)
+	case "info":
+		err = withDevice(*drive, cmdInfo)
+	case "gen":
+		err = withDevice(*drive, func(d *device.Device) error { return cmdGen(d, fs.Args()) })
 	case "add":
 		err = withDevice(*drive, func(d *device.Device) error {
 			return cmdAdd(d, fs.Args(), *dry, *kbps, edit.Artist, *preferMP3)
@@ -140,6 +146,7 @@ func cmdDevices() error {
 	}
 	for _, d := range ds {
 		fmt.Println(d)
+		fmt.Println("  " + describe(core.Identify(d)))
 	}
 	return nil
 }
@@ -223,9 +230,6 @@ func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *str
 	if artistFlag != nil {
 		artist = *artistFlag
 	}
-	if _, err := core.NormalizeArtist(artist); err != nil {
-		return err
-	}
 	if err := media.Available(); err != nil {
 		return err
 	}
@@ -238,6 +242,9 @@ func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *str
 	}
 	lib, err := core.Open(d)
 	if err != nil {
+		return err
+	}
+	if _, err := lib.NormalizeArtist(artist); err != nil { // the width limit depends on the model
 		return err
 	}
 	if !dry {

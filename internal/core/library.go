@@ -21,12 +21,29 @@ import (
 
 // Library is an opened Walkman database.
 type Library struct {
-	Dev *device.Device
-	DB  *omg.DB
+	Dev      *device.Device
+	DB       *omg.DB
+	Identity Identity
+	Profile  Profile
 }
 
-// Open reads the DB and fills track numbers from the OMA headers.
+// Open identifies the player (see Identify), reads the DB and fills track numbers from the OMA
+// headers. It fails with ErrUnknownGeneration when the player cannot be identified.
 func Open(d *device.Device) (*Library, error) {
+	return OpenAs(d, Identify(d))
+}
+
+// OpenGen opens the device as the given generation (tests, or a generation chosen by the user).
+func OpenGen(d *device.Device, gen int) (*Library, error) {
+	return OpenAs(d, Identity{Gen: gen, Source: "user"})
+}
+
+// OpenAs opens the device with an explicit identity.
+func OpenAs(d *device.Device, id Identity) (*Library, error) {
+	prof, err := ProfileFor(id.Gen)
+	if err != nil {
+		return nil, err
+	}
 	db, err := omg.Read(d.OMG())
 	if err != nil {
 		return nil, err
@@ -40,10 +57,19 @@ func Open(d *device.Device) (*Library, error) {
 			}
 		}
 	}
-	// The NW-S706F needs SonicStage's extended layout for full mode and cover art.
-	// A database written by JSymphonic (basic layout) is upgraded on the next commit.
-	db.Layout = omg.LayoutExtended
-	return &Library{Dev: d, DB: db}, nil
+	// Generation 7 (NW-S706F...) needs SonicStage's extended layout for full mode and cover art;
+	// a database written by JSymphonic (basic layout) is upgraded on the next commit. Older
+	// generations get the basic layout (the one JSymphonic writes for generations 4-7).
+	db.Layout = prof.Layout
+	return &Library{Dev: d, DB: db, Identity: id, Profile: prof}, nil
+}
+
+// ErrNoCovers is returned for cover operations on players that cannot show cover art.
+var ErrNoCovers = errors.New("この機種はジャケットの表示に対応していません")
+
+// NormalizeArtist checks an artist name against this player's width limit.
+func (l *Library) NormalizeArtist(s string) (string, error) {
+	return NormalizeArtistMax(s, l.Profile.ArtistMaxCols)
 }
 
 func readOMAHeader(p string) (*oma.File, error) {
@@ -69,10 +95,11 @@ func readOMAHeader(p string) (*oma.File, error) {
 
 // Commit writes the DB files. Call after all OMA files have been written.
 func (l *Library) Commit() error {
-	if l.DB.Layout == omg.LayoutExtended {
-		if err := l.ensureContentIDs(); err != nil {
-			return err
-		}
+	// content IDs (OMA header + 05CIDLST): SonicStage writes them for every generation
+	if err := l.ensureContentIDs(); err != nil {
+		return err
+	}
+	if l.Profile.Covers {
 		if err := l.fillAlbumThumbs(); err != nil {
 			return err
 		}
@@ -172,10 +199,18 @@ type PlanResult struct {
 // (MP3 at 48 kHz plays slow and low, spec 4.2); AAC must be an ADTS stream (T6); it cannot play
 // linear PCM or lossless formats other than ATRAC AL (T5), so those are encoded.
 func Plan(in *media.Info, preferMP3 bool) PlanResult {
+	return PlanFor(in, preferMP3, Profile{Gen: 7, AAC: true})
+}
+
+// PlanFor is Plan for a player generation: players without AAC get MP3 only.
+func PlanFor(in *media.Info, preferMP3 bool, p Profile) PlanResult {
+	if !p.AAC {
+		preferMP3 = true
+	}
 	switch {
 	case in.Codec == "mp3" && in.SampleRate == 44100:
 		return PlanResult{Mode: ModeMP3Copy, Reason: "MP3 をそのまま転送"}
-	case in.Codec == "aac" && in.SampleRate == 44100 && in.Channels <= 2 &&
+	case p.AAC && in.Codec == "aac" && in.SampleRate == 44100 && in.Channels <= 2 &&
 		(in.Profile == "LC" || in.Profile == "") && in.BitRate <= 330000:
 		return PlanResult{Mode: ModeAACCopy, Reason: "AAC をそのまま転送（劣化なし）"}
 	}
@@ -187,6 +222,8 @@ func Plan(in *media.Info, preferMP3 bool) PlanResult {
 	}
 	if media.LosslessCodecs[in.Codec] {
 		why += "（ロスレスは非対応）"
+	} else if !p.AAC && in.Codec == "aac" {
+		why += "（この機種は MP3 のみ）"
 	}
 	if preferMP3 {
 		return PlanResult{Mode: ModeMP3Encode, Convert: true, Reason: why + " → MP3 320kbps"}
@@ -196,7 +233,7 @@ func Plan(in *media.Info, preferMP3 bool) PlanResult {
 
 // Add transfers files to the device and updates the model (call Commit afterwards).
 func (l *Library) Add(ctx context.Context, srcs []string, opt AddOptions, progress func(AddResult)) []AddResult {
-	artist, err := NormalizeArtist(opt.Artist)
+	artist, err := l.NormalizeArtist(opt.Artist)
 	var results []AddResult
 	for _, src := range srcs {
 		r := AddResult{Src: src, Err: err}
@@ -224,7 +261,7 @@ func (l *Library) addOne(ctx context.Context, it AddItem, opt AddOptions) (r Add
 		r.Err = err
 		return
 	}
-	plan := Plan(in, opt.PreferMP3)
+	plan := PlanFor(in, opt.PreferMP3, l.Profile)
 	if plan.Mode == ModeAACCopy || plan.Mode == ModeAACEncode {
 		return l.addAAC(ctx, it, in, opt, plan)
 	}
@@ -388,7 +425,7 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 		return fmt.Errorf("曲ID %d はありません", id)
 	}
 	if e.Artist != nil {
-		a, err := NormalizeArtist(*e.Artist)
+		a, err := l.NormalizeArtist(*e.Artist)
 		if err != nil {
 			return err
 		}

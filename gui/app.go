@@ -34,9 +34,20 @@ type App struct {
 	busy   atomic.Bool
 	nextID atomic.Int64
 	dl     downloader
+	// prof is the profile of the player shown last (format plan, artist limit); generation 7 until one is opened.
+	prof core.Profile
 }
 
-func NewApp() *App { return &App{covers: map[string][]byte{}} }
+func NewApp() *App {
+	p, _ := core.ProfileFor(7)
+	return &App{covers: map[string][]byte{}, prof: p}
+}
+
+func (a *App) profile() core.Profile {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prof
+}
 
 func (a *App) startup(ctx context.Context) { a.ctx = ctx }
 
@@ -70,22 +81,69 @@ func (a *App) ListDevices() ([]DeviceInfo, error) {
 
 type LibraryView struct {
 	Device    DeviceInfo          `json:"device"`
+	Identity  core.Identity       `json:"identity"`
+	Profile   core.Profile        `json:"profile"`
 	Tracks    []core.TrackInfo    `json:"tracks"`
 	TotalMs   uint64              `json:"totalMs"`
 	Playlists []core.PlaylistInfo `json:"playlists"`
+	// GenError is set when the player cannot be used as identified (unknown or unsupported
+	// generation); NeedsGen means the user can fix it by choosing the generation.
+	GenError string `json:"genError"`
+	NeedsGen bool   `json:"needsGen"`
 }
 
-// GetLibrary lists the tracks on the device.
+// GenChoice is a generation the user can pick for an unidentified player.
+type GenChoice struct {
+	Gen      int    `json:"gen"`
+	Examples string `json:"examples"`
+	Features string `json:"features"`
+}
+
+// GenChoices lists the supported generations.
+func (a *App) GenChoices() []GenChoice {
+	var out []GenChoice
+	for g := core.MinGen; g <= core.MaxGen; g++ {
+		f := "MP3 のみ・ジャケットなし"
+		if g == 7 {
+			f = "MP3 / AAC・ジャケットあり"
+		}
+		out = append(out, GenChoice{Gen: g, Examples: core.GenExamples[g], Features: f})
+	}
+	return out
+}
+
+// SetGeneration remembers the generation of the player at drive (0 = back to automatic).
+func (a *App) SetGeneration(drive string, gen int) error {
+	if gen != 0 && (gen < core.MinGen || gen > core.MaxGen) {
+		return fmt.Errorf("世代は %d〜%d で選んでください", core.MinGen, core.MaxGen)
+	}
+	d, err := device.Open(drive)
+	if err != nil {
+		return err
+	}
+	return d.SaveGeneration(gen)
+}
+
+// GetLibrary identifies the player and lists its tracks. A player that cannot be used yet
+// (unknown generation) is returned with GenError set instead of failing.
 func (a *App) GetLibrary(drive string) (*LibraryView, error) {
 	d, err := device.Open(drive)
 	if err != nil {
 		return nil, err
 	}
-	lib, err := core.Open(d)
+	id := core.Identify(d)
+	v := &LibraryView{Device: deviceInfo(d), Identity: id, Tracks: []core.TrackInfo{}, Playlists: []core.PlaylistInfo{}}
+	lib, err := core.OpenAs(d, id)
 	if err != nil {
-		return nil, err
+		v.GenError = err.Error()
+		v.NeedsGen = errors.Is(err, core.ErrUnknownGeneration) || id.Source == "user"
+		return v, nil
 	}
-	v := &LibraryView{Device: deviceInfo(d), Tracks: lib.Tracks(), Playlists: lib.Playlists()}
+	a.mu.Lock()
+	a.prof = lib.Profile
+	a.mu.Unlock()
+	v.Profile = lib.Profile
+	v.Tracks, v.Playlists = lib.Tracks(), lib.Playlists()
 	if v.Tracks == nil {
 		v.Tracks = []core.TrackInfo{}
 	}
@@ -254,7 +312,7 @@ func (a *App) probeOne(p string, fromFolder bool) QueueItem {
 	it.DurationMs = int64(in.Duration * 1000)
 	it.TrackNo = in.TrackNo()
 	it.Codec, it.SampleRate = in.Codec, in.SampleRate
-	pl := core.Plan(in, false)
+	pl := core.PlanFor(in, false, a.profile())
 	it.Convert, it.Reason, it.Mode = pl.Convert, pl.Reason, pl.Mode
 	var size int64
 	if st, err := os.Stat(p); err == nil {
@@ -305,9 +363,9 @@ func (a *App) ClearCover(itemID string) {
 	a.mu.Unlock()
 }
 
-// CheckArtist validates an artist name (6 full-width / 12 half-width); returns "" when valid.
+// CheckArtist validates an artist name against the current player's limit; returns "" when valid.
 func (a *App) CheckArtist(name string) string {
-	if _, err := core.NormalizeArtist(name); err != nil {
+	if _, err := core.NormalizeArtistMax(name, a.profile().ArtistMaxCols); err != nil {
 		return err.Error()
 	}
 	return ""
@@ -350,14 +408,14 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, it := range items {
-		if msg := a.CheckArtist(it.Artist); msg != "" {
-			return "", fmt.Errorf("%s: %s", it.Title, msg)
-		}
-	}
 	lib, err := core.Open(d)
 	if err != nil {
 		return "", err
+	}
+	for _, it := range items {
+		if _, err := lib.NormalizeArtist(it.Artist); err != nil {
+			return "", fmt.Errorf("%s: %w", it.Title, err)
+		}
 	}
 	var check []core.AddItem
 	for _, it := range items {
@@ -433,7 +491,14 @@ func (a *App) RemoveTracks(drive string, ids []int) error {
 }
 
 // ArtistMaxCols is exposed so the UI can show the limit.
-func (a *App) ArtistMaxCols() int { return core.ArtistMaxCols }
+// 0 means no width limit (only the DB's 61 characters).
+func (a *App) ArtistMaxCols() int { return a.profile().ArtistMaxCols }
+
+// artistFits tells whether a suggested artist name fits the current player.
+func (a *App) artistFits(name string) bool {
+	_, err := core.NormalizeArtistMax(name, a.profile().ArtistMaxCols)
+	return err == nil
+}
 
 var _ = omg.MaxTrackID
 

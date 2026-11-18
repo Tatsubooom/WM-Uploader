@@ -31,14 +31,14 @@ func (l *Library) AddItems(ctx context.Context, items []AddItem, opt AddOptions,
 	albumCover := map[string]int{} // album key -> track ID whose cover is used
 	covers := map[int][]byte{}
 	for i, it := range items {
-		a, err := NormalizeArtist(it.Artist)
+		a, err := l.NormalizeArtist(it.Artist)
 		if err != nil {
 			results[i] = AddResult{Src: it.Src, Err: err}
 		} else {
 			it.Artist = a
 			results[i] = l.addOne(ctx, it, opt)
 			r := &results[i]
-			if r.Err == nil && !opt.DryRun && it.Cover != nil {
+			if r.Err == nil && !opt.DryRun && it.Cover != nil && l.Profile.Covers {
 				if err := l.SetTrackCover(r.ID, it.Cover); err != nil {
 					r.Err = err
 				} else {

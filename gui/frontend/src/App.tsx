@@ -2,16 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import {
   AddToPlaylist, ClearCover, CreatePlaylist, DeletePlaylist, GetLibrary, ListDevices, MovePlaylist, MoveTracks,
-  ProbeFiles, RemoveTracks, RenamePlaylist, SetAlbumCover, SetCoverFromFile, SetPlaylistTracks, TrackCover, Transfer,
+  ProbeFiles, RemoveTracks, RenamePlaylist, SetAlbumCover, SetCoverFromFile, SetGeneration, SetPlaylistTracks,
+  TrackCover, Transfer,
 } from '../wailsjs/go/main/App'
 import { main } from '../wailsjs/go/models'
 import { EventsOn, OnFileDrop, OnFileDropOff } from '../wailsjs/runtime/runtime'
 import AlbumEditor, { DeviceAlbum } from './AlbumEditor'
 import LibraryPane, { DEV_TRACK_MIME, albumKey, coverOrder, deviceAlbums } from './LibraryPane'
+import GenPicker, { modelLabel, modelTitle } from './GenPicker'
 import PlaylistPane, { PlaylistOps } from './PlaylistPane'
 import QueuePane from './QueuePane'
 import SearchPane from './SearchPane'
-import { ARTIST_MAX, IMAGE_EXT, QAlbum, QTrack, albumCover, fmtBytes, fmtMs, groupIntoAlbums } from './util'
+import { IMAGE_EXT, artistOver, limits, QAlbum, QTrack, albumCover, fmtBytes, fmtMs, groupIntoAlbums } from './util'
 
 type Progress = {
   itemId: string; index: number; total: number
@@ -33,6 +35,7 @@ export default function App() {
   const [editing, setEditing] = useState<DeviceAlbum | null>(null)
   const [tab, setTab] = useState<'queue' | 'search'>('queue')
   const [leftTab, setLeftTab] = useState<'albums' | 'playlists'>('albums')
+  const [genOpen, setGenOpen] = useState(false)
   const editorDrop = useRef<((path: string) => void) | null>(null)
   const driveRef = useRef('')
   driveRef.current = drive
@@ -59,11 +62,14 @@ export default function App() {
     if (!d) return
     try {
       const v = await GetLibrary(d)
+      if (!v.genError) {
+        Object.assign(limits, { artistMax: v.profile.artistMaxCols, covers: v.profile.covers, aac: v.profile.aac })
+      }
       setLib(v)
       setSelected(new Set())
       // album cover = the cover of its lowest-numbered track that has one
       const next: Record<string, string> = {}
-      for (const a of deviceAlbums(v, {})) {
+      for (const a of limits.covers ? deviceAlbums(v, {}) : []) {
         for (const t of coverOrder(a.tracks)) {
           let url = ''
           try { url = await TrackCover(d, t.id) } catch { /* no cover */ }
@@ -165,7 +171,7 @@ export default function App() {
   const pendingCount = pendingAlbums.reduce((s, a) => s + a.tracks.length, 0)
   const pendingMs = pendingAlbums.reduce((s, a) => s + a.tracks.reduce((x, t) => x + t.durationMs, 0), 0)
   const pendingBytes = pendingAlbums.reduce((s, a) => s + a.tracks.reduce((x, t) => x + (t.estBytes || 0), 0), 0)
-  const problems = pendingAlbums.filter(a => a.artistWidth > ARTIST_MAX || a.tracks.some(t => !t.title.trim()))
+  const problems = pendingAlbums.filter(a => artistOver(a.artistWidth) || a.tracks.some(t => !t.title.trim()))
 
   const doTransfer = async () => {
     if (!drive || pendingCount === 0) return
@@ -260,6 +266,22 @@ export default function App() {
     if (ok) setSelected(new Set())
   }
 
+  const pickGen = async (gen: number) => {
+    setBusy('世代を設定中…')
+    try {
+      await SetGeneration(drive, gen)
+      setGenOpen(false)
+      await refreshLibrary(drive)
+      if (queue.some(a => a.tracks.some(t => t.state !== 'done'))) {
+        notify('ok', '世代を変えました。キューにある曲の変換方法は、転送するときに新しい世代に合わせて決まります')
+      }
+    } catch (e) {
+      notify('error', String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
   const libAlbums = useMemo(() => deviceAlbums(lib, covers), [lib, covers])
   const dev = devices.find(d => d.drive === drive)
   const usedRatio = dev && dev.totalBytes > 0 ? 1 - dev.freeBytes / dev.totalBytes : 0
@@ -284,7 +306,14 @@ export default function App() {
                   <span className="muted">空き {fmtBytes(dev.freeBytes)}</span>
                 </div>
               )}
-              {lib && <span className="muted">{libAlbums.length} アルバム・{lib.tracks.length} 曲・{fmtMs(lib.totalMs)}</span>}
+              {lib && (
+                <button className={`model-chip ${lib.genError ? 'warn' : ''}`} title={modelTitle(lib.identity)}
+                  disabled={!!busy} onClick={() => setGenOpen(true)}>
+                  {modelLabel(lib.identity)}
+                  {!lib.genError && lib.profile.gen < 7 && <span className="muted"> ・MP3 のみ・ジャケットなし</span>}
+                </button>
+              )}
+              {lib && !lib.genError && <span className="muted">{libAlbums.length} アルバム・{lib.tracks.length} 曲・{fmtMs(lib.totalMs)}</span>}
             </>
           )}
         </div>
@@ -314,7 +343,9 @@ export default function App() {
               </>
             )}
           </div>
-          {leftTab === 'albums' ? (
+          {lib?.genError ? (
+            <GenPicker lib={lib} onPick={pickGen} busy={!!busy} />
+          ) : leftTab === 'albums' ? (
             <LibraryPane lib={lib} albums={libAlbums} selected={selected} setSelected={setSelected}
               onEdit={setEditing} onMove={moveTracks} busy={!!busy} />
           ) : (
@@ -363,7 +394,7 @@ export default function App() {
               </span>
             )}
             <button className="primary" onClick={doTransfer}
-              disabled={!drive || pendingCount === 0 || problems.length > 0 || tooBig || !!busy}>
+              disabled={!drive || !lib || !!lib.genError || pendingCount === 0 || problems.length > 0 || tooBig || !!busy}>
               Walkman に転送（{pendingCount} 曲）
             </button>
           </div>
@@ -371,6 +402,7 @@ export default function App() {
         </section>
       </main>
 
+      {genOpen && lib && <GenPicker lib={lib} onPick={pickGen} onClose={() => setGenOpen(false)} busy={!!busy} />}
       {editing && (
         <AlbumEditor drive={drive} album={editing}
           registerCoverDrop={f => { editorDrop.current = f }}

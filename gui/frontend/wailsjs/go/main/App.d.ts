@@ -25,6 +25,8 @@ export function Download(arg1:Array<main.DownloadRequest>):Promise<void>;
 
 export function EditAlbum(arg1:string,arg2:main.AlbumEditRequest):Promise<void>;
 
+export function GenChoices():Promise<Array<main.GenChoice>>;
+
 export function GetLibrary(arg1:string):Promise<main.LibraryView>;
 
 export function ListDevices():Promise<Array<main.DeviceInfo>>;
@@ -58,6 +60,8 @@ export function SetCookiesBrowser(arg1:string):Promise<void>;
 export function SetCoverFromFile(arg1:string,arg2:string):Promise<string>;
 
 export function SetCoverFromRelease(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function SetGeneration(arg1:string,arg2:number):Promise<void>;
 
 export function SetPlaylistTracks(arg1:string,arg2:number,arg3:Array<number>):Promise<void>;
 

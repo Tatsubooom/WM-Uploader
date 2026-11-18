@@ -1,5 +1,27 @@
 export namespace core {
 	
+	export class Identity {
+	    gen: number;
+	    model: string;
+	    source: string;
+	    vid: number;
+	    pid: number;
+	    usb: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Identity(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gen = source["gen"];
+	        this.model = source["model"];
+	        this.source = source["source"];
+	        this.vid = source["vid"];
+	        this.pid = source["pid"];
+	        this.usb = source["usb"];
+	    }
+	}
 	export class PlaylistInfo {
 	    index: number;
 	    name: string;
@@ -16,6 +38,24 @@ export namespace core {
 	        this.name = source["name"];
 	        this.tracks = source["tracks"];
 	        this.lengthMs = source["lengthMs"];
+	    }
+	}
+	export class Profile {
+	    gen: number;
+	    covers: boolean;
+	    aac: boolean;
+	    artistMaxCols: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Profile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gen = source["gen"];
+	        this.covers = source["covers"];
+	        this.aac = source["aac"];
+	        this.artistMaxCols = source["artistMaxCols"];
 	    }
 	}
 	export class TrackInfo {
@@ -142,11 +182,31 @@ export namespace main {
 	        this.split = source["split"];
 	    }
 	}
+	export class GenChoice {
+	    gen: number;
+	    examples: string;
+	    features: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new GenChoice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gen = source["gen"];
+	        this.examples = source["examples"];
+	        this.features = source["features"];
+	    }
+	}
 	export class LibraryView {
 	    device: DeviceInfo;
+	    identity: core.Identity;
+	    profile: core.Profile;
 	    tracks: core.TrackInfo[];
 	    totalMs: number;
 	    playlists: core.PlaylistInfo[];
+	    genError: string;
+	    needsGen: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new LibraryView(source);
@@ -155,9 +215,13 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.device = this.convertValues(source["device"], DeviceInfo);
+	        this.identity = this.convertValues(source["identity"], core.Identity);
+	        this.profile = this.convertValues(source["profile"], core.Profile);
 	        this.tracks = this.convertValues(source["tracks"], core.TrackInfo);
 	        this.totalMs = source["totalMs"];
 	        this.playlists = this.convertValues(source["playlists"], core.PlaylistInfo);
+	        this.genError = source["genError"];
+	        this.needsGen = source["needsGen"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

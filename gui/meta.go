@@ -55,7 +55,7 @@ func (a *App) MatchRelease(id string, local []LocalTrack) (*ReleaseMatch, error)
 		ls[i] = meta.Local{Title: l.Title, DurationMs: l.DurationMs, TrackNo: l.TrackNo}
 	}
 	m := &ReleaseMatch{Release: *d, Match: meta.Match(ls, d.Tracks)}
-	if name, err := core.NormalizeArtist(d.Artist); err == nil && !strings.EqualFold(name, "Various Artists") {
+	if name, err := core.NormalizeArtistMax(d.Artist, a.profile().ArtistMaxCols); err == nil && !strings.EqualFold(name, "Various Artists") {
 		m.Artist = name
 	}
 	m.ArtistWidth = core.DisplayWidth(m.Artist)

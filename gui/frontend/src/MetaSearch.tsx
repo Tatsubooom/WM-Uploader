@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArtistWidth, MatchRelease, SearchReleases, SetCoverFromRelease } from '../wailsjs/go/main/App'
 import { main } from '../wailsjs/go/models'
-import { ARTIST_MAX, QAlbum, QTrack, fmtMs } from './util'
+import { QAlbum, QTrack, fmtMs, limits } from './util'
 
 type Props = {
   album: QAlbum
@@ -68,7 +68,7 @@ export default function MetaSearch({ album, onApply, onClose, onError }: Props) 
       patch.artist = picked.artist
       patch.artistWidth = await ArtistWidth(picked.artist)
     }
-    if (opt.cover) {
+    if (opt.cover && limits.covers) {
       setLoading('cover')
       try {
         const url = await SetCoverFromRelease(`album:${album.gid}`, rel.id, rel.releaseGroupId)
@@ -156,8 +156,8 @@ export default function MetaSearch({ album, onApply, onClose, onError }: Props) 
               {check('titles', '曲名')}
               {check('order', '曲順（曲番号）')}
               {check('genre', 'ジャンル', !picked.release.genre)}
-              {check('artist', picked.artist ? `アーティスト「${picked.artist}」` : `アーティスト（${ARTIST_MAX} 桁を超えるので使えません）`, !picked.artist)}
-              {check('cover', 'ジャケット')}
+              {check('artist', picked.artist ? `アーティスト「${picked.artist}」` : `アーティスト（${limits.artistMax > 0 ? `幅 ${limits.artistMax} を超える` : '長すぎる'}ので使えません）`, !picked.artist)}
+              {check('cover', limits.covers ? 'ジャケット' : 'ジャケット（この機種は非対応）', !limits.covers)}
             </div>
           </>
         )}

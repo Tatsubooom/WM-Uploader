@@ -139,9 +139,10 @@ type mbRelease struct {
 		Genres      []mbTag `json:"genres"`
 	} `json:"release-group"`
 	Media []struct {
-		Position int    `json:"position"`
-		Format   string `json:"format"`
-		Tracks   []struct {
+		Position   int    `json:"position"`
+		Format     string `json:"format"`
+		TrackCount int    `json:"track-count"`
+		Tracks     []struct {
 			Position     int        `json:"position"`
 			Number       string     `json:"number"`
 			Title        string     `json:"title"`
@@ -200,7 +201,11 @@ func (r *mbRelease) summary() Release {
 			order = append(order, f)
 		}
 		formats[f]++
-		n += len(m.Tracks)
+		if len(m.Tracks) > 0 {
+			n += len(m.Tracks)
+		} else {
+			n += m.TrackCount
+		}
 	}
 	var parts []string
 	for _, f := range order {

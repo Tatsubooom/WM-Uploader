@@ -85,3 +85,26 @@ func TestMatch(t *testing.T) {
 		t.Errorf("no match = %v", got)
 	}
 }
+
+func TestLookupDisc(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path + "?" + r.URL.RawQuery
+		w.Write([]byte(`{"id":"I5l9cCSFccLKFEKS.7wqSZAorPU-","releases":[{"id":"r1","title":"Nevermind","artist-credit":[{"name":"Nirvana"}],"media":[{"format":"CD"}]}]}`))
+	}))
+	defer srv.Close()
+	MBBase, minGap = srv.URL, 0
+	rs, err := LookupDisc(context.Background(), "I5l9cCSFccLKFEKS.7wqSZAorPU-", "1 2 3000 150 1500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 1 || rs[0].Title != "Nevermind" || rs[0].Artist != "Nirvana" {
+		t.Errorf("releases = %+v", rs)
+	}
+	if !strings.HasPrefix(got, "/discid/I5l9cCSFccLKFEKS.7wqSZAorPU-?") || !strings.Contains(got, "toc=1+2+3000+150+1500") {
+		t.Errorf("request = %s", got)
+	}
+	if _, err := LookupDisc(context.Background(), "../x", ""); err == nil {
+		t.Error("bad disc ID accepted")
+	}
+}

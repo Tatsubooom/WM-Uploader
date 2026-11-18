@@ -23,3 +23,13 @@ func TestLive(t *testing.T) {
 	b, err := FetchCover(context.Background(), d.ID, d.ReleaseGroupID)
 	t.Logf("cover %d bytes err=%v", len(b), err)
 }
+
+func TestLiveDisc(t *testing.T) {
+	rs, err := LookupDisc(context.Background(), "I5l9cCSFccLKFEKS.7wqSZAorPU-", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs[:min(3, len(rs))] {
+		t.Logf("%+v", r)
+	}
+}

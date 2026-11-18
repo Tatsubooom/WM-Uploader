@@ -359,6 +359,14 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var check []core.AddItem
+	for _, it := range items {
+		t, al, g := it.Title, it.Album, it.Genre
+		check = append(check, core.AddItem{Artist: it.Artist, Title: &t, Album: &al, Genre: &g})
+	}
+	if err := lib.CheckFits(check); err != nil {
+		return "", err
+	}
 	a.emit(Progress{Status: "backup", Total: len(items), Message: "バックアップ中…"})
 	root, err := device.BackupRoot()
 	if err != nil {

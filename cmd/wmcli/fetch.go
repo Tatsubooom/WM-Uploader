@@ -152,6 +152,9 @@ func cmdFetch(args []string, dir string, add, split bool, drive string, edit cor
 			}
 			items = append(items, it)
 		}
+		if err := lib.CheckFits(items); err != nil {
+			return err
+		}
 		results := lib.AddItems(ctx, items, core.AddOptions{}, func(i int, r core.AddResult) {
 			if r.Err != nil {
 				fmt.Printf("  転送失敗  %s: %v\n", filepath.Base(r.Src), r.Err)

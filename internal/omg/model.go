@@ -7,12 +7,9 @@ import (
 	"strings"
 )
 
-// Protection values stored in 04CNTINF and the OMA EA3 header.
-const (
-	ProtectNone         uint16 = 0xFFFF
-	ProtectEncryptedMP3 uint16 = 0xFFFE
-	ProtectLSI          uint16 = 0x0001
-)
+// ProtectNone is the protection value stored in 04CNTINF and the OMA EA3 header.
+// This tool only writes unprotected files; it has no encryption or DRM support.
+const ProtectNone uint16 = 0xFFFF
 
 // MaxTrackID is the largest usable track ID (16-bit).
 const MaxTrackID = 0xFFFF

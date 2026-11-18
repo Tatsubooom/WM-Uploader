@@ -29,6 +29,8 @@ export function GetLibrary(arg1:string):Promise<main.LibraryView>;
 
 export function ListDevices():Promise<Array<main.DeviceInfo>>;
 
+export function MatchRelease(arg1:string,arg2:Array<main.LocalTrack>):Promise<main.ReleaseMatch>;
+
 export function MovePlaylist(arg1:string,arg2:number,arg3:number):Promise<void>;
 
 export function MoveTracks(arg1:string,arg2:Array<number>,arg3:number):Promise<void>;
@@ -47,11 +49,15 @@ export function RenamePlaylist(arg1:string,arg2:number,arg3:string):Promise<void
 
 export function Search(arg1:string,arg2:string,arg3:number):Promise<Array<source.Item>>;
 
+export function SearchReleases(arg1:string,arg2:string,arg3:number):Promise<Array<main.ReleaseResult>>;
+
 export function SetAlbumCover(arg1:string,arg2:number,arg3:string):Promise<void>;
 
 export function SetCookiesBrowser(arg1:string):Promise<void>;
 
 export function SetCoverFromFile(arg1:string,arg2:string):Promise<string>;
+
+export function SetCoverFromRelease(arg1:string,arg2:string,arg3:string):Promise<string>;
 
 export function SetPlaylistTracks(arg1:string,arg2:number,arg3:Array<number>):Promise<void>;
 

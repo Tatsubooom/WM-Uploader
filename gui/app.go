@@ -69,7 +69,7 @@ func (a *App) ListDevices() ([]DeviceInfo, error) {
 }
 
 type LibraryView struct {
-	Device  DeviceInfo       `json:"device"`
+	Device    DeviceInfo          `json:"device"`
 	Tracks    []core.TrackInfo    `json:"tracks"`
 	TotalMs   uint64              `json:"totalMs"`
 	Playlists []core.PlaylistInfo `json:"playlists"`

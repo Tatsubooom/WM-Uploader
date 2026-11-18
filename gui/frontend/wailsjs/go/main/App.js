@@ -54,6 +54,10 @@ export function ListDevices() {
   return window['go']['main']['App']['ListDevices']();
 }
 
+export function MatchRelease(arg1, arg2) {
+  return window['go']['main']['App']['MatchRelease'](arg1, arg2);
+}
+
 export function MovePlaylist(arg1, arg2, arg3) {
   return window['go']['main']['App']['MovePlaylist'](arg1, arg2, arg3);
 }
@@ -90,6 +94,10 @@ export function Search(arg1, arg2, arg3) {
   return window['go']['main']['App']['Search'](arg1, arg2, arg3);
 }
 
+export function SearchReleases(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SearchReleases'](arg1, arg2, arg3);
+}
+
 export function SetAlbumCover(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetAlbumCover'](arg1, arg2, arg3);
 }
@@ -100,6 +108,10 @@ export function SetCookiesBrowser(arg1) {
 
 export function SetCoverFromFile(arg1, arg2) {
   return window['go']['main']['App']['SetCoverFromFile'](arg1, arg2);
+}
+
+export function SetCoverFromRelease(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetCoverFromRelease'](arg1, arg2, arg3);
 }
 
 export function SetPlaylistTracks(arg1, arg2, arg3) {

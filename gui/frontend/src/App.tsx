@@ -340,7 +340,8 @@ export default function App() {
             )}
           </div>
           {tab === 'queue' && (
-            <QueuePane albums={queue} setAlbums={setQueue} busy={!!busy} dragging={dragging} onRemoveTrack={removeTrack} />
+            <QueuePane albums={queue} setAlbums={setQueue} busy={!!busy} dragging={dragging} onRemoveTrack={removeTrack}
+              onError={msg => notify('error', msg)} />
           )}
           <SearchPane hidden={tab !== 'search'} onDownloaded={onDownloaded} onError={onSearchError} />
           <div className="footer">

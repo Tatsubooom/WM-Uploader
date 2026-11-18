@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArtistWidth, ChooseCover } from '../wailsjs/go/main/App'
+import MetaSearch from './MetaSearch'
 import { ARTIST_MAX, QAlbum, QTrack, TRACK_MIME, albumCover, fmtMs, modeLabel, newGid } from './util'
 
 type Props = {
@@ -8,6 +9,7 @@ type Props = {
   busy: boolean
   dragging: boolean
   onRemoveTrack: (t: QTrack) => void
+  onError: (msg: string) => void
 }
 
 /** Moves track `id` to album `toGid` before index `toIndex` (end when -1); empty albums disappear. */
@@ -39,8 +41,9 @@ function moveTrack(albums: QAlbum[], id: string, toGid: string, toIndex: number)
   return out.filter(a => a.tracks.length > 0)
 }
 
-export default function QueuePane({ albums, setAlbums, busy, dragging, onRemoveTrack }: Props) {
+export default function QueuePane({ albums, setAlbums, busy, dragging, onRemoveTrack, onError }: Props) {
   const [dropTarget, setDropTarget] = useState<string>('') // "gid:index"
+  const [metaFor, setMetaFor] = useState('') // gid of the album being looked up
   const update = (gid: string, patch: Partial<QAlbum>) =>
     setAlbums(as => as.map(a => (a.gid === gid ? { ...a, ...patch } : a)))
   const updateTrack = (id: string, patch: Partial<QTrack>) =>
@@ -106,6 +109,8 @@ export default function QueuePane({ albums, setAlbums, busy, dragging, onRemoveT
                   <span>{al.tracks.length} 曲・{fmtMs(ms)}</span>
                   {al.coverKey && <button className="link" onClick={() => update(al.gid, { coverKey: '', coverUrl: '' })}>画像を元に戻す</button>}
                   <div className="spacer" />
+                  <button className="link" disabled={busy} title="MusicBrainz でアルバム名・曲名・曲順・ジャケットを探す"
+                    onClick={() => setMetaFor(al.gid)}>曲情報を検索</button>
                   <button className="link" disabled={busy} onClick={() => al.tracks.forEach(onRemoveTrack)}>アルバムをキューから外す</button>
                 </div>
               </div>
@@ -150,6 +155,10 @@ export default function QueuePane({ albums, setAlbums, busy, dragging, onRemoveT
           </div>
         )
       })}
+      {metaFor && albums.some(a => a.gid === metaFor) && (
+        <MetaSearch album={albums.find(a => a.gid === metaFor)!} onError={onError}
+          onApply={patch => update(metaFor, patch)} onClose={() => setMetaFor('')} />
+      )}
       <div className="hint muted">曲は ⋮⋮ をドラッグして並べ替えたり、別のアルバムへ移したりできます。並び順が曲番号になります。</div>
     </div>
   )

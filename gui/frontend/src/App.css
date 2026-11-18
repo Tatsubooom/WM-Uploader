@@ -221,3 +221,21 @@ code { font-family: Consolas, monospace; background: var(--panel-2); padding: 1p
 .icon-btn { padding: 0 6px; min-width: 24px; line-height: 20px; }
 .playlist .track { cursor: default; }
 select.pl-add { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; color: var(--text); max-width: 220px; }
+
+/* ---- MusicBrainz lookup ---- */
+.modal.meta { width: 720px; }
+.search-bar.flush { padding: 0; }
+.meta-results { max-height: 52vh; }
+.meta-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 6px 10px;
+  border: none; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent;
+}
+.meta-row:hover:not(:disabled) { background: var(--panel-2); }
+.meta-row img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; background: var(--panel-2); flex: none; }
+.meta-text { flex: 1; min-width: 0; }
+.meta-text .badge { margin-left: 6px; }
+.meta-map { width: 100%; border-collapse: collapse; font-size: 12px; }
+.meta-map th { text-align: left; font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); }
+.meta-map td { padding: 3px 8px; border-bottom: 1px solid var(--border); }
+.meta-map tr.unmatched td:first-child { color: var(--danger); }
+.meta-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; }

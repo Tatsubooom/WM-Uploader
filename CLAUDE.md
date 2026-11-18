@@ -47,6 +47,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 
 - GUI: `gui/`（Wails v2 + React/TS）。`cd gui && wails build` で `gui/build/bin/WM-Uploader.exe` ができる。ドラッグ＆ドロップで転送、ジャケットを自動で探す、曲ごとにタグを編集できる。
 - 検索・ダウンロード: `internal/source`（yt-dlp を PATH から呼ぶ。同梱しない）。保存先は `%USERPROFILE%\Music\WM-Uploader`（`<動画ID>.m4a` / `.jpg` / `.info.json`）。CLI は `wmcli search [-site nico]` / `wmcli fetch [-add] [-cookies firefox]`、GUI は右ペインの「検索・ダウンロード」タブ。対応: YouTube（検索・URL）、ニコニコ動画（検索は公式のスナップショット検索API v2。yt-dlp の nicosearch は 0 件しか返さない）、X（URL のみ。`-x` で動画から音声だけ取り出す。1 ポスト複数動画はまとめて取得）。取得した曲は転送キューに入る（m4a は再エンコードなし、サムネイルがジャケット）。アーティスト名は動画情報からの候補を、幅12以内のときだけキューに入れておく（ユーザーが確認・変更してから転送）。
+- 曲情報の検索: `internal/meta`（MusicBrainz の release 検索・取得、Cover Art Archive。1 秒 1 回に制限し、503 は再試行。User-Agent に個人情報は入れない）。GUI は転送キューのアルバムの「曲情報を検索」で、アルバム名・曲名・曲順・ジャンル・ジャケットを反映する。アーティスト名は幅12以内のときだけ候補にする（Various Artists は使わない）。実サーバーでの確認は `go test -tags live ./internal/meta`。
 - プレイリスト: `internal/omg/playlist.go`（ツリー 22）、`wmcli pl`、GUI 左ペインの「プレイリスト」タブ。グループの形式は SonicStage の DLL で確認済み、並べ方は推定（仕様 §3.7）。**実機での確認待ち（T8）。**
 - 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
 

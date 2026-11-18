@@ -11,10 +11,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Tatsubooom/WM-Uploader/internal/archive"
 	"github.com/Tatsubooom/WM-Uploader/internal/core"
 	"github.com/Tatsubooom/WM-Uploader/internal/device"
 	"github.com/Tatsubooom/WM-Uploader/internal/media"
 	"github.com/Tatsubooom/WM-Uploader/internal/omg"
+	"github.com/Tatsubooom/WM-Uploader/internal/source"
 )
 
 const usage = `wmcli - NW-S706F 転送ツール
@@ -32,6 +34,11 @@ const usage = `wmcli - NW-S706F 転送ツール
   wmcli backup  [-d D:]               OMGAUDIO をバックアップ
   wmcli backups [-d D:]               バックアップの一覧
   wmcli restore [-d D:] NAME          バックアップから復元
+  wmcli search  [-site youtube|nico] [-count N] 語句|URL
+                曲を検索（URL ならその動画・プレイリスト・ポストの中身。X は URL のみ）
+  wmcli fetch   [-o DIR] [-split] [-cookies firefox|edge|chrome] [-add [-d D:] [-artist A] [-album B]] URL|ID...
+                yt-dlp で音声をダウンロード（m4a 優先、既定の保存先は Music\WM-Uploader）
+                -add: そのまま Walkman に転送（タイトルは動画の情報から、ジャケットはサムネイル）
 
 DB を書き換える操作（add / rm / restore）の前には、必ず自動でバックアップします。
 バックアップ先: %LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\
@@ -50,6 +57,12 @@ func main() {
 	preferMP3 := fs.Bool("mp3", false, "add: 変換が必要なとき AAC ではなく MP3 にする")
 	rmArt := fs.Bool("rm", false, "art: ジャケットを削除")
 	artMode := fs.String("mode", "both", "art: track / album / both")
+	count := fs.Int("count", 15, "search: 件数")
+	outDir := fs.String("o", "", "fetch: 保存先フォルダ")
+	fetchAdd := fs.Bool("add", false, "fetch: ダウンロード後に Walkman へ転送")
+	split := fs.Bool("split", false, "fetch: チャプターのある動画を曲ごとに分ける")
+	site := fs.String("site", "youtube", "search: youtube / nico")
+	cookies := fs.String("cookies", "", "search/fetch: ログイン情報を使うブラウザ（X で必要なことがある）")
 	var edit core.TagEdit
 	strFlag := func(name string, dst **string) {
 		fs.Func(name, name+" を変更", func(v string) error { *dst = &v; return nil })
@@ -84,6 +97,10 @@ func main() {
 		err = withDevice(*drive, cmdBackups)
 	case "restore":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdRestore(d, fs.Args()) })
+	case "search":
+		err = cmdSearch(*site, strings.Join(fs.Args(), " "), *count, *cookies)
+	case "fetch":
+		err = cmdFetch(fs.Args(), *outDir, *fetchAdd, *split, *drive, edit, *cookies)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
@@ -175,9 +192,24 @@ func expandArgs(args []string) ([]string, error) {
 			return nil, fmt.Errorf("ファイルがありません: %s", a)
 		}
 		for _, m := range ms {
-			if st, err := os.Stat(m); err == nil && !st.IsDir() {
-				out = append(out, m)
+			st, err := os.Stat(m)
+			if err != nil || st.IsDir() {
+				continue
 			}
+			if strings.EqualFold(filepath.Ext(m), ".zip") {
+				root, err := source.DefaultDir()
+				if err != nil {
+					return nil, err
+				}
+				dir, files, err := archive.Extract(m, filepath.Join(root, "imports"))
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", filepath.Base(m), err)
+				}
+				fmt.Printf("展開: %s → %s（%d 曲）\n", filepath.Base(m), dir, len(files))
+				out = append(out, files...)
+				continue
+			}
+			out = append(out, m)
 		}
 	}
 	return out, nil

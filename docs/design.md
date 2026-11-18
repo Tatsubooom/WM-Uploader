@@ -194,6 +194,20 @@ type SourceProvider interface {
 - **既存のフォルダ:** `C:\Users\<user>\Music\yt-dlp` を `LocalFolderProvider` の既定の監視先にします。
 - ダウンロードしたものの扱い（権利、利用規約）は利用者の責任とし、アプリは個人の所有曲・視聴範囲での利用を前提とします。
 
+#### 対応サイト（2026-11-17 実装）
+
+| サイト | 検索 | URL | 備考 |
+|---|---|---|---|
+| YouTube | `ytsearchN:` | 動画・プレイリスト | m4a（AAC 44.1kHz）は再エンコードなし |
+| ニコニコ動画 | 公式スナップショット検索API v2（`_context=WM-Uploader`） | 動画・マイリスト・シリーズ | yt-dlp の `nicosearch` は 0 件。音声は AAC 48kHz なので転送時に AAC 320k / 44.1kHz へ変換 |
+| X | 不可 | ポスト | 音声だけのストリームがないため `-f .../best -x --audio-format best` で取り出す。1 ポストに複数動画があると全部落ちるので、検索結果では 1 行にまとめる。ログインが要るポストは `--cookies-from-browser` |
+
+#### yt-dlp を同梱しない理由（調査結果）
+
+- **ライセンス:** ソースは Unlicense（パブリックドメイン）。ただし配布されている Windows の exe は PyInstaller で Python とライブラリを同梱しており、GPLv3+ のコードを含むため、exe 全体は GPLv3+ になる（yt-dlp README の Release Files）。同梱するなら GPLv3+ の義務（ソースの提供、ライセンス文の添付）が生じる。pip の wheel は Unlicense のみ。
+- **法的リスク:** YouTube の署名（rolling cipher）を解く処理が「技術的保護手段の回避」に当たるとして、ドイツのハンブルク地裁は 2023 年に youtube-dl のサイトをホストしていた Uberspace の責任を認め、2024 年に控訴棄却で確定した。米国では 2020 年に RIAA が DMCA 1201 条で GitHub から削除させたが、後に復活している。日本の著作権法 120条の2 と不正競争防止法も、回避を主な機能とするプログラムの公衆への譲渡を規制している。
+- **結論:** このアプリは yt-dlp を同梱・再頒布せず、利用者が自分で入れたものを PATH から呼ぶ（現状どおり）。アプリ自体を公開する場合も、yt-dlp 本体は含めない。
+
 ## 7. DeviceProfile
 
 ```go

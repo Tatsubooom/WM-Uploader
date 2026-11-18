@@ -57,7 +57,7 @@ export function groupIntoAlbums(existing: QAlbum[], items: main.QueueItem[]): QA
     if (!al) {
       al = {
         gid: newGid(), key, name: it.album || (it.fromFolder ? it.folder : it.title),
-        artist: '', artistWidth: 0, coverKey: '', coverUrl: '', tracks: [],
+        artist: it.artist || '', artistWidth: it.artist ? it.artistWidth : 0, coverKey: '', coverUrl: '', tracks: [],
       }
       out.push(al)
     }

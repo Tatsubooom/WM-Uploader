@@ -1,0 +1,489 @@
+// Package source finds and downloads music with a user-installed yt-dlp.
+// yt-dlp is not bundled; it is looked up on PATH (see docs/design.md §6.2).
+package source
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/Tatsubooom/WM-Uploader/internal/artwork"
+)
+
+// ErrNotInstalled is returned when yt-dlp cannot be found.
+var ErrNotInstalled = errors.New("yt-dlp が見つかりません（winget install yt-dlp.yt-dlp で導入してください）")
+
+// YtDlp runs the yt-dlp executable at Path.
+type YtDlp struct {
+	Path string
+	// CookiesFrom is a browser name ("firefox", "edge", "chrome") whose login cookies yt-dlp uses
+	// (posts on X often need a login). "" = none.
+	CookiesFrom string
+}
+
+// Find looks up yt-dlp on PATH.
+func Find() (*YtDlp, error) {
+	p, err := exec.LookPath("yt-dlp")
+	if err != nil {
+		return nil, ErrNotInstalled
+	}
+	return &YtDlp{Path: p}, nil
+}
+
+// Version returns the yt-dlp version string.
+func (y *YtDlp) Version(ctx context.Context) (string, error) {
+	out, err := y.command(ctx, "--version").Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// Item is one search result or playlist entry.
+type Item struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Channel   string `json:"channel"`
+	Duration  int    `json:"duration"` // seconds, 0 if unknown
+	Thumbnail string `json:"thumbnail"`
+	Live      bool   `json:"live"`  // live streams cannot be downloaded
+	Site      string `json:"site"`  // "youtube", "niconico", "x", or the yt-dlp extractor name
+	Count     int    `json:"count"` // number of files the URL gives (several videos in one X post)
+}
+
+type flatEntry struct {
+	ID         string  `json:"id"`
+	IEKey      string  `json:"ie_key"`
+	Extractor  string  `json:"extractor_key"`
+	URL        string  `json:"url"`
+	WebpageURL string  `json:"webpage_url"`
+	Title      string  `json:"title"`
+	Channel    string  `json:"channel"`
+	Uploader   string  `json:"uploader"`
+	Duration   float64 `json:"duration"`
+	LiveStatus string  `json:"live_status"`
+	Thumbnail  string  `json:"thumbnail"`
+	Thumbnails []struct {
+		URL   string `json:"url"`
+		Width int    `json:"width"`
+	} `json:"thumbnails"`
+}
+
+type flatResult struct {
+	flatEntry
+	Type    string      `json:"_type"`
+	Entries []flatEntry `json:"entries"`
+}
+
+func (e flatEntry) item() Item {
+	it := Item{ID: e.ID, URL: e.WebpageURL, Title: e.Title, Channel: e.Channel, Duration: int(e.Duration),
+		Live: e.LiveStatus == "is_live" || e.LiveStatus == "is_upcoming"}
+	if it.URL == "" {
+		it.URL = e.URL
+	}
+	it.Site = siteOf(e.IEKey, e.Extractor, it.URL)
+	if it.URL == "" && e.ID != "" {
+		it.URL = VideoURL(e.ID)
+	}
+	if it.Channel == "" {
+		it.Channel = e.Uploader
+	}
+	// the smallest thumbnail that is at least 320px wide keeps the result list light
+	best := 0
+	for _, t := range e.Thumbnails {
+		if t.URL != "" && (it.Thumbnail == "" || (t.Width >= 320 && (best < 320 || t.Width < best))) {
+			it.Thumbnail, best = t.URL, t.Width
+		}
+	}
+	if it.Thumbnail == "" {
+		it.Thumbnail = e.Thumbnail
+	}
+	return it
+}
+
+// IsURL reports whether q is a URL (a video or playlist) rather than search words.
+func IsURL(q string) bool {
+	q = strings.TrimSpace(q)
+	return strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://")
+}
+
+// Sites that can be searched with words. Any site yt-dlp supports (X, niconico mylists, ...) can be opened by URL.
+const (
+	SiteYouTube  = "youtube"
+	SiteNiconico = "niconico"
+	SiteX        = "x"
+)
+
+func siteOf(keys ...string) string {
+	for _, k := range keys {
+		k = strings.ToLower(k)
+		switch {
+		case k == "":
+		case strings.HasPrefix(k, "youtube"), strings.Contains(k, "youtube.com/"), strings.Contains(k, "youtu.be/"):
+			return SiteYouTube
+		case strings.HasPrefix(k, "niconico"), strings.HasPrefix(k, "nicovideo"), strings.Contains(k, "nicovideo.jp/"), strings.Contains(k, "nico.ms/"):
+			return SiteNiconico
+		case strings.HasPrefix(k, "twitter"), strings.Contains(k, "x.com/"), strings.Contains(k, "twitter.com/"):
+			return SiteX
+		}
+	}
+	for _, k := range keys {
+		if k != "" && !strings.Contains(k, "/") {
+			return strings.ToLower(k)
+		}
+	}
+	return ""
+}
+
+var nicoID = regexp.MustCompile(`^(sm|nm|so)\d+$`)
+
+// VideoURL turns a bare video ID into a URL: sm/nm/so + digits is niconico, anything else YouTube.
+func VideoURL(id string) string {
+	if IsURL(id) {
+		return id
+	}
+	if nicoID.MatchString(id) {
+		return "https://www.nicovideo.jp/watch/" + id
+	}
+	return "https://www.youtube.com/watch?v=" + id
+}
+
+// Search returns up to n results for words on site (YouTube or niconico),
+// or the entries of a video / playlist / post URL of any site yt-dlp supports.
+func (y *YtDlp) Search(ctx context.Context, site, q string, n int) ([]Item, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil, errors.New("検索語が空です")
+	}
+	if n <= 0 {
+		n = 20
+	}
+	if !IsURL(q) {
+		switch site {
+		case SiteNiconico:
+			return SearchNiconico(ctx, q, n)
+		case SiteX:
+			return nil, errors.New("X は検索できません。ポストの URL を入れてください")
+		}
+	}
+	target := q
+	if !IsURL(q) {
+		target = fmt.Sprintf("ytsearch%d:%s", n, q)
+	}
+	out, err := y.run(ctx, "--flat-playlist", "-J", "--no-warnings", "--", target)
+	if err != nil {
+		return nil, err
+	}
+	var r flatResult
+	if err := json.Unmarshal(out, &r); err != nil {
+		return nil, fmt.Errorf("yt-dlp の出力を読めませんでした: %w", err)
+	}
+	items := []Item{}
+	if r.Type == "playlist" || r.Entries != nil {
+		// entries sharing a URL (the videos of one X post) are downloaded together: show them once
+		seen := map[string]int{}
+		for _, e := range r.Entries {
+			if e.ID == "" && e.URL == "" {
+				continue
+			}
+			it := e.item()
+			if i, ok := seen[it.URL]; ok {
+				items[i].Count++
+				items[i].Duration += it.Duration
+				continue
+			}
+			it.Count = 1
+			seen[it.URL] = len(items)
+			items = append(items, it)
+		}
+	} else {
+		it := r.flatEntry.item()
+		it.Count = 1
+		items = append(items, it)
+	}
+	return items, nil
+}
+
+// Info is the metadata yt-dlp wrote next to a download (<id>.info.json).
+type Info struct {
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	Track       string    `json:"track"`
+	Artist      string    `json:"artist"`
+	Creator     string    `json:"creator"`
+	Album       string    `json:"album"`
+	Channel     string    `json:"channel"`
+	Uploader    string    `json:"uploader"`
+	ReleaseYear int       `json:"release_year"`
+	Duration    float64   `json:"duration"`
+	TrackNumber int       `json:"track_number"`
+	Chapters    []Chapter `json:"chapters"`
+	WebpageURL  string    `json:"webpage_url"`
+}
+
+var (
+	titleNoise = regexp.MustCompile(`(?i)\s*[\(\[【（『](official\s*(music\s*)?(video|audio|mv|lyric\s*video)|music\s*video|lyric\s*video|lyrics?|mv|pv|audio|full|hd|4k|公式|ミュージックビデオ|オリジナル)[^\)\]】）』]*[\)\]】）』]`)
+	dashSep    = regexp.MustCompile(`\s+[-‐–—－]\s+`)
+	// "... MV", "... (Live Film ver.)" are left alone except a bare trailing MV/PV/Official Video
+	trailingNoise = regexp.MustCompile(`(?i)\s+(mv|pv|official\s*(music\s*)?video|music\s*video|lyric\s*video)$`)
+	channelNoise  = regexp.MustCompile(`(?i)\s*(-\s*topic|official(\s*(youtube\s*)?channel)?|公式(チャンネル)?|channel|ch)$`)
+	slashSep      = regexp.MustCompile(`\s+/\s+|\s*／\s*`)
+)
+
+// sameName reports whether a and b name the same artist (ignoring case, spaces and a "公式"/"Official"/"- Topic" suffix).
+func sameName(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.ToLower(channelNoise.ReplaceAllString(s, ""))
+		return strings.Join(strings.Fields(s), "")
+	}
+	x, y := norm(a), norm(b)
+	return x != "" && y != "" && (x == y || strings.Contains(y, x) || strings.Contains(x, y))
+}
+
+// splitTitle splits a video title into song title and artist. Without other hints
+// "Artist - Title" (dash) and "Title / Artist" (slash, common on Japanese channels) are assumed;
+// when one side is the channel name, that side is the artist.
+func splitTitle(raw, channel string) (title, artist string) {
+	t := strings.TrimSpace(titleNoise.ReplaceAllString(raw, ""))
+	t = strings.TrimSpace(trailingNoise.ReplaceAllString(t, ""))
+	for _, sep := range []struct {
+		re          *regexp.Regexp
+		artistFirst bool
+	}{{dashSep, true}, {slashSep, false}} {
+		loc := sep.re.FindStringIndex(t)
+		if loc == nil {
+			continue
+		}
+		l, r := strings.TrimSpace(t[:loc[0]]), strings.TrimSpace(t[loc[1]:])
+		if l == "" || r == "" {
+			continue
+		}
+		switch {
+		case sameName(r, channel) && !sameName(l, channel):
+			return l, r
+		case sameName(l, channel):
+			return r, l
+		case sep.artistFirst:
+			return r, l
+		default:
+			return l, r
+		}
+	}
+	if t == "" {
+		t = strings.TrimSpace(raw)
+	}
+	return t, ""
+}
+
+// SongTitle returns the best title for the track: the "track" field (set by YouTube Music),
+// otherwise the video title without the artist part and "(Official Video)"-like noise.
+func (in *Info) SongTitle() string {
+	if t := strings.TrimSpace(in.Track); t != "" {
+		return t
+	}
+	t, _ := splitTitle(in.Title, in.channel())
+	return t
+}
+
+// ArtistName returns the artist from the metadata or the video title ("" if unknown).
+func (in *Info) ArtistName() string {
+	for _, s := range []string{in.Artist, in.Creator} {
+		if s = strings.TrimSpace(s); s != "" {
+			// "A, B, C" -> "A"
+			if i := strings.Index(s, ","); i > 0 {
+				s = strings.TrimSpace(s[:i])
+			}
+			return s
+		}
+	}
+	if in.Track == "" {
+		_, a := splitTitle(in.Title, in.channel())
+		return a
+	}
+	return ""
+}
+
+func (in *Info) channel() string {
+	if in.Channel != "" {
+		return in.Channel
+	}
+	return in.Uploader
+}
+
+// ReadInfo reads a yt-dlp .info.json file.
+func ReadInfo(path string) (*Info, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var in Info
+	if err := json.Unmarshal(b, &in); err != nil {
+		return nil, err
+	}
+	return &in, nil
+}
+
+// Download is a finished download.
+type Download struct {
+	Audio     string // audio file (m4a when available)
+	InfoJSON  string // "" if missing
+	Thumbnail string // jpg next to the audio, "" if missing
+	Info      *Info  // nil if the info file could not be read
+}
+
+// Progress is reported while downloading. Fraction is 0..1, or -1 when unknown.
+type Progress struct {
+	Fraction float64
+	Line     string
+}
+
+var progressLine = regexp.MustCompile(`^\[wmu\]\s*(\S+)/(\S+)`)
+
+// Fetch downloads the audio of url into dir as <id>.<ext> together with <id>.info.json and <id>.jpg.
+// AAC (m4a) is preferred because the Walkman plays it without re-encoding. A URL can give several
+// files (an X post with several videos); they are returned in order.
+func (y *YtDlp) Fetch(ctx context.Context, url, dir string, progress func(Progress)) ([]*Download, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	args := []string{
+		"-f", "bestaudio[ext=m4a]/bestaudio/best",
+		// keep only the audio, without re-encoding (m4a for AAC); needed for X, where posts have no audio-only stream
+		"-x", "--audio-format", "best",
+		"--no-playlist", "--no-warnings",
+		"-o", filepath.Join(dir, "%(id)s.%(ext)s"),
+		"-o", "thumbnail:" + filepath.Join(dir, "%(id)s.%(ext)s"),
+		"--write-info-json", "--write-thumbnail", "--convert-thumbnails", "jpg",
+		"--newline", "--progress",
+		"--progress-template", "download:[wmu] %(progress.downloaded_bytes)s/%(progress.total_bytes,progress.total_bytes_estimate)s",
+		"--no-simulate", "--print", "after_move:[wmu-file] %(filepath)s",
+		"--", url,
+	}
+	cmd := y.command(ctx, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	var files []string
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if p, ok := strings.CutPrefix(line, "[wmu-file] "); ok {
+			files = append(files, strings.TrimSpace(p))
+			continue
+		}
+		if progress == nil {
+			continue
+		}
+		if m := progressLine.FindStringSubmatch(line); m != nil {
+			done, _ := strconv.ParseFloat(m[1], 64)
+			total, _ := strconv.ParseFloat(m[2], 64)
+			f := -1.0
+			if total > 0 {
+				f = min(done/total, 1)
+			}
+			progress(Progress{Fraction: f, Line: line})
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("yt-dlp: %s", lastLine(stderr.String(), err))
+	}
+	if len(files) == 0 {
+		return nil, errors.New("yt-dlp: ダウンロードしたファイルの場所が分かりませんでした")
+	}
+	var out []*Download
+	for _, file := range files {
+		d := &Download{Audio: file}
+		base := strings.TrimSuffix(file, filepath.Ext(file))
+		if _, err := os.Stat(base + ".info.json"); err == nil {
+			d.InfoJSON = base + ".info.json"
+			d.Info, _ = ReadInfo(d.InfoJSON)
+		}
+		if _, err := os.Stat(base + ".jpg"); err == nil {
+			d.Thumbnail = base + ".jpg"
+			squareThumbnail(d.Thumbnail)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+func (y *YtDlp) command(ctx context.Context, args ...string) *exec.Cmd {
+	if y.CookiesFrom != "" {
+		args = append([]string{"--cookies-from-browser", y.CookiesFrom}, args...)
+	}
+	cmd := exec.CommandContext(ctx, y.Path, args...)
+	hideWindow(cmd)
+	// yt-dlp prints UTF-8 regardless of the console code page
+	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
+	return cmd
+}
+
+func (y *YtDlp) run(ctx context.Context, args ...string) ([]byte, error) {
+	var stderr strings.Builder
+	cmd := y.command(ctx, args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("yt-dlp: %s", lastLine(stderr.String(), err))
+	}
+	return out, nil
+}
+
+func lastLine(s string, err error) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" {
+			return l
+		}
+	}
+	return err.Error()
+}
+
+// squareThumbnail makes a video thumbnail square in place (bars trimmed, the picture fitted
+// whole over a blurred background) so it works as a cover. Square ones are left alone, so
+// running it again on an existing download changes nothing. Errors keep the original.
+func squareThumbnail(path string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	out, changed, err := artwork.SquareFit(b, 720, 92)
+	if err != nil || !changed {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, out, 0o644) == nil {
+		os.Rename(tmp, path)
+	}
+}
+
+// DefaultDir is where downloads are kept: %USERPROFILE%\Music\WM-Uploader.
+func DefaultDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "Music", "WM-Uploader"), nil
+}

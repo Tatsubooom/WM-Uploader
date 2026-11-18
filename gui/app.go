@@ -16,11 +16,13 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/Tatsubooom/WM-Uploader/internal/archive"
 	"github.com/Tatsubooom/WM-Uploader/internal/artwork"
 	"github.com/Tatsubooom/WM-Uploader/internal/core"
 	"github.com/Tatsubooom/WM-Uploader/internal/device"
 	"github.com/Tatsubooom/WM-Uploader/internal/media"
 	"github.com/Tatsubooom/WM-Uploader/internal/omg"
+	"github.com/Tatsubooom/WM-Uploader/internal/source"
 )
 
 // App is bound to the frontend; its exported methods are callable from JavaScript.
@@ -31,6 +33,7 @@ type App struct {
 	covers map[string][]byte // queue item ID -> cover picture (original bytes)
 	busy   atomic.Bool
 	nextID atomic.Int64
+	dl     downloader
 }
 
 func NewApp() *App { return &App{covers: map[string][]byte{}} }
@@ -131,35 +134,51 @@ func (a *App) TrackCover(drive string, id int) (string, error) {
 // ---- queue ----
 
 type QueueItem struct {
-	ID         string `json:"id"`
-	Path       string `json:"path"`
-	FileName   string `json:"fileName"`
-	Title      string `json:"title"`
-	Artist     string `json:"artist"`
-	Album      string `json:"album"`
-	Genre      string `json:"genre"`
-	DurationMs int64  `json:"durationMs"`
-	Codec      string `json:"codec"`
-	SampleRate int    `json:"sampleRate"`
-	Convert    bool   `json:"convert"`
-	Reason     string `json:"reason"`
-	Mode       string `json:"mode"`
-	Cover      string `json:"cover"` // preview data URL
-	Error      string `json:"error"`
-	Dir        string `json:"dir"`        // folder of the file
-	Folder     string `json:"folder"`     // folder name (default album name for dropped folders)
-	FromFolder bool   `json:"fromFolder"` // the file came from a dropped folder
-	TrackNo    int    `json:"trackNo"`    // track number from the tags
+	ID          string `json:"id"`
+	Path        string `json:"path"`
+	FileName    string `json:"fileName"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Album       string `json:"album"`
+	Genre       string `json:"genre"`
+	DurationMs  int64  `json:"durationMs"`
+	Codec       string `json:"codec"`
+	SampleRate  int    `json:"sampleRate"`
+	Convert     bool   `json:"convert"`
+	Reason      string `json:"reason"`
+	Mode        string `json:"mode"`
+	Cover       string `json:"cover"` // preview data URL
+	Error       string `json:"error"`
+	Dir         string `json:"dir"`        // folder of the file
+	Folder      string `json:"folder"`     // folder name (default album name for dropped folders)
+	FromFolder  bool   `json:"fromFolder"` // the file came from a dropped folder
+	TrackNo     int    `json:"trackNo"`    // track number from the tags
+	ArtistWidth int    `json:"artistWidth"`
+	EstBytes    int64  `json:"estBytes"` // estimated size on the device after conversion // display width of Artist (a suggestion, set for downloads)
 }
 
 var audioExts = map[string]bool{".mp3": true, ".m4a": true, ".mp4": true, ".aac": true, ".opus": true, ".ogg": true,
 	".webm": true, ".flac": true, ".wav": true, ".aif": true, ".aiff": true, ".wma": true, ".alac": true}
 
-func expand(paths []string) (out []string, fromFolder map[string]bool) {
+// expand turns dropped paths into audio files. Folders and zips (purchased albums) become
+// "folder" items that make one album; zips are extracted under Music\WM-Uploader\imports.
+func expand(paths []string) (out []string, fromFolder map[string]bool, errs []QueueItem) {
 	fromFolder = map[string]bool{}
 	for _, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {
+			continue
+		}
+		if !st.IsDir() && strings.EqualFold(filepath.Ext(p), ".zip") {
+			files, err := extractZip(p)
+			if err != nil {
+				errs = append(errs, QueueItem{ID: "err", FileName: filepath.Base(p), Error: err.Error()})
+				continue
+			}
+			for _, f := range files {
+				fromFolder[f] = true
+			}
+			out = append(out, files...)
 			continue
 		}
 		if !st.IsDir() {
@@ -179,7 +198,16 @@ func expand(paths []string) (out []string, fromFolder map[string]bool) {
 		}
 		out = append(out, files...)
 	}
-	return out, fromFolder
+	return out, fromFolder, errs
+}
+
+func extractZip(p string) ([]string, error) {
+	root, err := source.DefaultDir()
+	if err != nil {
+		return nil, err
+	}
+	_, files, err := archive.Extract(p, filepath.Join(root, "imports"))
+	return files, err
 }
 
 func preview(b []byte) string {
@@ -198,36 +226,47 @@ func (a *App) ProbeFiles(paths []string) []QueueItem {
 	if err := media.Available(); err != nil {
 		return []QueueItem{{ID: "err", Error: err.Error()}}
 	}
-	out := []QueueItem{}
-	files, fromFolder := expand(paths)
+	files, fromFolder, out := expand(paths)
+	if out == nil {
+		out = []QueueItem{}
+	}
 	for _, p := range files {
-		it := QueueItem{ID: strconv.FormatInt(a.nextID.Add(1), 10), Path: p, FileName: filepath.Base(p),
-			Dir: filepath.Dir(p), Folder: filepath.Base(filepath.Dir(p)), FromFolder: fromFolder[p]}
-		in, err := media.Probe(a.ctx, p)
-		if err != nil {
-			it.Error = err.Error()
-			out = append(out, it)
-			continue
-		}
-		it.Title = in.Tag("title")
-		if it.Title == "" {
-			it.Title = strings.TrimSuffix(it.FileName, filepath.Ext(it.FileName))
-		}
-		it.Album, it.Genre = in.Tag("album"), in.Tag("genre")
-		it.DurationMs = int64(in.Duration * 1000)
-		it.TrackNo = in.TrackNo()
-		it.Codec, it.SampleRate = in.Codec, in.SampleRate
-		pl := core.Plan(in, false)
-		it.Convert, it.Reason, it.Mode = pl.Convert, pl.Reason, pl.Mode
-		if c := core.FindCover(a.ctx, p, in); c != nil {
-			a.mu.Lock()
-			a.covers[it.ID] = c
-			a.mu.Unlock()
-			it.Cover = preview(c)
-		}
-		out = append(out, it)
+		out = append(out, a.probeOne(p, fromFolder[p]))
 	}
 	return out
+}
+
+// probeOne analyses one audio file and returns its queue item (Error is set on failure).
+func (a *App) probeOne(p string, fromFolder bool) QueueItem {
+	it := QueueItem{ID: strconv.FormatInt(a.nextID.Add(1), 10), Path: p, FileName: filepath.Base(p),
+		Dir: filepath.Dir(p), Folder: filepath.Base(filepath.Dir(p)), FromFolder: fromFolder}
+	in, err := media.Probe(a.ctx, p)
+	if err != nil {
+		it.Error = err.Error()
+		return it
+	}
+	it.Title = in.Tag("title")
+	if it.Title == "" {
+		it.Title = strings.TrimSuffix(it.FileName, filepath.Ext(it.FileName))
+	}
+	it.Album, it.Genre = in.Tag("album"), in.Tag("genre")
+	it.DurationMs = int64(in.Duration * 1000)
+	it.TrackNo = in.TrackNo()
+	it.Codec, it.SampleRate = in.Codec, in.SampleRate
+	pl := core.Plan(in, false)
+	it.Convert, it.Reason, it.Mode = pl.Convert, pl.Reason, pl.Mode
+	var size int64
+	if st, err := os.Stat(p); err == nil {
+		size = st.Size()
+	}
+	it.EstBytes = core.EstimateBytes(in, pl, size, 0)
+	if c := core.FindCover(a.ctx, p, in); c != nil {
+		a.mu.Lock()
+		a.covers[it.ID] = c
+		a.mu.Unlock()
+		it.Cover = preview(c)
+	}
+	return it
 }
 
 // ChooseCover lets the user pick a picture for a queue item; returns the new preview ("" if cancelled).

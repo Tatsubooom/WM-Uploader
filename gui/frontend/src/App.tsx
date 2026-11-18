@@ -9,6 +9,7 @@ import { EventsOn, OnFileDrop, OnFileDropOff } from '../wailsjs/runtime/runtime'
 import AlbumEditor, { DeviceAlbum } from './AlbumEditor'
 import LibraryPane, { albumKey, coverOrder, deviceAlbums } from './LibraryPane'
 import QueuePane from './QueuePane'
+import SearchPane from './SearchPane'
 import { ARTIST_MAX, IMAGE_EXT, QAlbum, QTrack, albumCover, fmtBytes, fmtMs, groupIntoAlbums } from './util'
 
 type Progress = {
@@ -29,14 +30,17 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState<DeviceAlbum | null>(null)
+  const [tab, setTab] = useState<'queue' | 'search'>('queue')
   const editorDrop = useRef<((path: string) => void) | null>(null)
   const driveRef = useRef('')
   driveRef.current = drive
 
-  const notify = (kind: 'ok' | 'error', text: string) => {
+  const notify = useCallback((kind: 'ok' | 'error', text: string) => {
     setToast({ kind, text })
     window.setTimeout(() => setToast(t => (t?.text === text ? null : t)), kind === 'ok' ? 4000 : 9000)
-  }
+  }, [])
+  const onDownloaded = useCallback((items: main.QueueItem[]) => setQueue(q => groupIntoAlbums(q, items)), [])
+  const onSearchError = useCallback((msg: string) => notify('error', msg), [notify])
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -120,7 +124,7 @@ export default function App() {
         return
       }
       const audio = paths.filter(p => !IMAGE_EXT.test(p))
-      if (audio.length && !editorDrop.current) addFiles(audio)
+      if (audio.length && !editorDrop.current) { setTab('queue'); addFiles(audio) }
     }, false)
     const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
     const over = (e: DragEvent) => { if (isFiles(e)) { e.preventDefault(); setDragging(true) } }
@@ -158,6 +162,7 @@ export default function App() {
   const pendingAlbums = queue.map(a => ({ ...a, tracks: a.tracks.filter(t => t.state !== 'done') })).filter(a => a.tracks.length)
   const pendingCount = pendingAlbums.reduce((s, a) => s + a.tracks.length, 0)
   const pendingMs = pendingAlbums.reduce((s, a) => s + a.tracks.reduce((x, t) => x + t.durationMs, 0), 0)
+  const pendingBytes = pendingAlbums.reduce((s, a) => s + a.tracks.reduce((x, t) => x + (t.estBytes || 0), 0), 0)
   const problems = pendingAlbums.filter(a => a.artistWidth > ARTIST_MAX || a.tracks.some(t => !t.title.trim()))
 
   const doTransfer = async () => {
@@ -215,6 +220,8 @@ export default function App() {
   const libAlbums = useMemo(() => deviceAlbums(lib, covers), [lib, covers])
   const dev = devices.find(d => d.drive === drive)
   const usedRatio = dev && dev.totalBytes > 0 ? 1 - dev.freeBytes / dev.totalBytes : 0
+  const freeAfter = dev ? dev.freeBytes - pendingBytes : 0
+  const tooBig = !!dev && pendingCount > 0 && freeAfter < 0
 
   return (
     <div className="app">
@@ -256,17 +263,25 @@ export default function App() {
 
         <section className={`pane queue ${dragging ? 'drag' : ''}`}>
           <div className="pane-head">
-            <h2>転送キュー</h2>
-            <span className="muted">{pendingAlbums.length} アルバム・{pendingCount} 曲・{fmtMs(pendingMs)}</span>
+            <div className="tabs">
+              <button className={tab === 'queue' ? 'on' : ''} onClick={() => setTab('queue')}>
+                転送キュー{pendingCount > 0 && <span className="tab-count">{pendingCount}</span>}
+              </button>
+              <button className={tab === 'search' ? 'on' : ''} onClick={() => setTab('search')}>検索・ダウンロード</button>
+            </div>
+            {tab === 'queue' && <span className="muted">{pendingAlbums.length} アルバム・{pendingCount} 曲・{fmtMs(pendingMs)}</span>}
             <div className="spacer" />
-            {queue.length > 0 && (
+            {tab === 'queue' && queue.length > 0 && (
               <button className="ghost" disabled={!!busy}
                 onClick={() => { queue.forEach(a => { ClearCover(`album:${a.gid}`); a.tracks.forEach(t => ClearCover(t.id)) }); setQueue([]) }}>
                 クリア
               </button>
             )}
           </div>
-          <QueuePane albums={queue} setAlbums={setQueue} busy={!!busy} dragging={dragging} onRemoveTrack={removeTrack} />
+          {tab === 'queue' && (
+            <QueuePane albums={queue} setAlbums={setQueue} busy={!!busy} dragging={dragging} onRemoveTrack={removeTrack} />
+          )}
+          <SearchPane hidden={tab !== 'search'} onDownloaded={onDownloaded} onError={onSearchError} />
           <div className="footer">
             {progress ? (
               <div className="progress">
@@ -279,7 +294,14 @@ export default function App() {
               </span>
             )}
             <div className="spacer" />
-            <button className="primary" onClick={doTransfer} disabled={!drive || pendingCount === 0 || problems.length > 0 || !!busy}>
+            {dev && pendingCount > 0 && !progress && (
+              <span className={`est ${tooBig ? 'err' : 'muted'}`}
+                title="変換後のサイズの見積もりです（ジャケットとファイルシステムの余白を含む）">
+                約 {fmtBytes(pendingBytes)}・{tooBig ? `${fmtBytes(-freeAfter)} 足りません` : `転送後の空き ${fmtBytes(freeAfter)}`}
+              </span>
+            )}
+            <button className="primary" onClick={doTransfer}
+              disabled={!drive || pendingCount === 0 || problems.length > 0 || tooBig || !!busy}>
               Walkman に転送（{pendingCount} 曲）
             </button>
           </div>

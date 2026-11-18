@@ -106,6 +106,24 @@ export namespace main {
 	        this.totalBytes = source["totalBytes"];
 	    }
 	}
+	export class DownloadRequest {
+	    key: string;
+	    url: string;
+	    album: string;
+	    split: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DownloadRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.url = source["url"];
+	        this.album = source["album"];
+	        this.split = source["split"];
+	    }
+	}
 	export class LibraryView {
 	    device: DeviceInfo;
 	    tracks: core.TrackInfo[];
@@ -160,6 +178,8 @@ export namespace main {
 	    folder: string;
 	    fromFolder: boolean;
 	    trackNo: number;
+	    artistWidth: number;
+	    estBytes: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new QueueItem(source);
@@ -186,6 +206,8 @@ export namespace main {
 	        this.folder = source["folder"];
 	        this.fromFolder = source["fromFolder"];
 	        this.trackNo = source["trackNo"];
+	        this.artistWidth = source["artistWidth"];
+	        this.estBytes = source["estBytes"];
 	    }
 	}
 	export class TransferItem {
@@ -212,6 +234,59 @@ export namespace main {
 	        this.artist = source["artist"];
 	        this.album = source["album"];
 	        this.genre = source["genre"];
+	    }
+	}
+	export class YtDlpStatus {
+	    installed: boolean;
+	    version: string;
+	    path: string;
+	    dir: string;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new YtDlpStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.installed = source["installed"];
+	        this.version = source["version"];
+	        this.path = source["path"];
+	        this.dir = source["dir"];
+	        this.error = source["error"];
+	    }
+	}
+
+}
+
+export namespace source {
+	
+	export class Item {
+	    id: string;
+	    url: string;
+	    title: string;
+	    channel: string;
+	    duration: number;
+	    thumbnail: string;
+	    live: boolean;
+	    site: string;
+	    count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Item(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.url = source["url"];
+	        this.title = source["title"];
+	        this.channel = source["channel"];
+	        this.duration = source["duration"];
+	        this.thumbnail = source["thumbnail"];
+	        this.live = source["live"];
+	        this.site = source["site"];
+	        this.count = source["count"];
 	    }
 	}
 

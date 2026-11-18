@@ -10,6 +10,10 @@ export function ArtistWidth(arg1) {
   return window['go']['main']['App']['ArtistWidth'](arg1);
 }
 
+export function CancelDownloads() {
+  return window['go']['main']['App']['CancelDownloads']();
+}
+
 export function CheckArtist(arg1) {
   return window['go']['main']['App']['CheckArtist'](arg1);
 }
@@ -20,6 +24,10 @@ export function ChooseCover(arg1) {
 
 export function ClearCover(arg1) {
   return window['go']['main']['App']['ClearCover'](arg1);
+}
+
+export function Download(arg1) {
+  return window['go']['main']['App']['Download'](arg1);
 }
 
 export function EditAlbum(arg1, arg2) {
@@ -38,6 +46,10 @@ export function MoveTracks(arg1, arg2, arg3) {
   return window['go']['main']['App']['MoveTracks'](arg1, arg2, arg3);
 }
 
+export function OpenDownloadFolder() {
+  return window['go']['main']['App']['OpenDownloadFolder']();
+}
+
 export function PickImage() {
   return window['go']['main']['App']['PickImage']();
 }
@@ -54,8 +66,16 @@ export function RemoveTracks(arg1, arg2) {
   return window['go']['main']['App']['RemoveTracks'](arg1, arg2);
 }
 
+export function Search(arg1, arg2, arg3) {
+  return window['go']['main']['App']['Search'](arg1, arg2, arg3);
+}
+
 export function SetAlbumCover(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetAlbumCover'](arg1, arg2, arg3);
+}
+
+export function SetCookiesBrowser(arg1) {
+  return window['go']['main']['App']['SetCookiesBrowser'](arg1);
 }
 
 export function SetCoverFromFile(arg1, arg2) {
@@ -68,4 +88,8 @@ export function TrackCover(arg1, arg2) {
 
 export function Transfer(arg1, arg2) {
   return window['go']['main']['App']['Transfer'](arg1, arg2);
+}
+
+export function YtDlpStatus() {
+  return window['go']['main']['App']['YtDlpStatus']();
 }

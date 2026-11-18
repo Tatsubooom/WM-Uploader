@@ -46,9 +46,11 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 既存 DB の `00GTRLST` SYSB の値は引き継ぐ（JSymphonic の符号バグで 0xD1010100 になっている。新規は 0xD0000000）
 
 - GUI: `gui/`（Wails v2 + React/TS）。`cd gui && wails build` で `gui/build/bin/WM-Uploader.exe` ができる。ドラッグ＆ドロップで転送、ジャケットを自動で探す、曲ごとにタグを編集できる。
+- 検索・ダウンロード: `internal/source`（yt-dlp を PATH から呼ぶ。同梱しない）。保存先は `%USERPROFILE%\Music\WM-Uploader`（`<動画ID>.m4a` / `.jpg` / `.info.json`）。CLI は `wmcli search [-site nico]` / `wmcli fetch [-add] [-cookies firefox]`、GUI は右ペインの「検索・ダウンロード」タブ。対応: YouTube（検索・URL）、ニコニコ動画（検索は公式のスナップショット検索API v2。yt-dlp の nicosearch は 0 件しか返さない）、X（URL のみ。`-x` で動画から音声だけ取り出す。1 ポスト複数動画はまとめて取得）。取得した曲は転送キューに入る（m4a は再エンコードなし、サムネイルがジャケット）。アーティスト名は動画情報からの候補を、幅12以内のときだけキューに入れておく（ユーザーが確認・変更してから転送）。
 - 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
 
 ## 注意
+- **yt-dlp は同梱・再頒布しない。** 本体のソースは Unlicense だが、Windows 版 exe（PyInstaller）は GPLv3+ のコードを含み、全体として GPLv3+ になる。加えて、YouTube の保護を回避するツールの頒布は、日本では著作権法 120条の2 や不正競争防止法に触れるおそれがある（ドイツでは youtube-dl のホスティング事業者が敗訴、2024年に確定）。ユーザーが自分で入れた yt-dlp を呼ぶ形を続ける。
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。
 - アーティスト名は幅12まで（全角6 / 半角12。実機の再生画面で実測）。`wmcli add -artist` で指定し、省略すると `Unknown`。ファイルのタグにあるアーティスト名は使わない。
 - **ジャケット表示に成功（2026-11-17）。** 必要だったのは SonicStage 形式の拡張レイアウト（21ツリー、ツリー36、`A_WM`、マウントログ `AFMNTLOG.DAT`）。JSymphonic 形式だと本体が Simple Mode になり、ジャケットが出ない。画像は OMA の GEOB `OMG_FENCA1`（200px）と `20Pxx\JMiiii{P0,01,02}.JPG`（200/96/32）を ツリー36 の PICP/PIC0 から参照する。

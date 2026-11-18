@@ -44,11 +44,19 @@ func Generate(db *DB) (map[string][]byte, error) {
 	ts := db.SortedTracks()
 	out := map[string][]byte{
 		FileGTRLST: genGTRLST(db.SysbAux),
-		FileTREINF: genTREINF(ts),
 		FileCNTINF: genCNTINF(db),
 		FileCIDLST: genCIDLST(db),
 	}
+	plTree, plGinf, plKey, err := genPlaylists(db)
+	if err != nil {
+		return nil, err
+	}
+	out[FileTREINF] = genTREINF(ts, plKey)
+	out[treeFile(0x22)], out[ginfFile(0x22)] = plTree, plGinf
 	for _, n := range treeIDs {
+		if n == 0x22 {
+			continue
+		}
 		tree, ginf, err := genTree(n, ts, db.AlbumPics)
 		if err != nil {
 			return nil, err
@@ -109,7 +117,7 @@ func totalMs(ts []*Track) uint32 {
 	return s
 }
 
-func genTREINF(ts []*Track) []byte {
+func genTREINF(ts []*Track, playlistKey uint32) []byte {
 	const size = 0x90
 	total := totalMs(ts)
 	c := Class{Magic: "GTFB", Size: size, Length: 0x1F00}
@@ -118,7 +126,7 @@ func genTREINF(ts []*Track) []byte {
 		case i <= 4:
 			c.Elements = append(c.Elements, encodeRecord(size, recordHeader{Key: total}, []Frame{{"TIT2", ""}}))
 		case i == 0x22:
-			c.Elements = append(c.Elements, encodeRecord(size, recordHeader{}, []Frame{{"TIT2", ""}}))
+			c.Elements = append(c.Elements, encodeRecord(size, recordHeader{Key: playlistKey}, []Frame{{"TIT2", ""}}))
 		case i == 0x2D:
 			c.Elements = append(c.Elements, encodeRecord(size, recordHeader{Key: total}, []Frame{{"TIT2", "STD_TPE1"}}))
 		default:
@@ -284,8 +292,9 @@ func genTree(n int, ts []*Track, pics map[string]GroupPics) (tree, ginf []byte, 
 		simple(sortTracks(ts, thenTitleID(byKeys(genre, title))), (*Track).genreName, func(s span) []byte {
 			return encodeRecord(size, recordHeader{Key: totalMs(s.tracks)}, []Frame{{"TIT2", s.key}})
 		})
-	case 0x22: // playlists (none yet)
-		return encodeTree(nil, nil, 0x10), encodeGinf(0x310, nil), nil
+	case 0x22: // playlists
+		tree, ginf, _, err := genPlaylists(&DB{})
+		return tree, ginf, err
 	case 0x2D: // artist -> album hierarchy
 		size = 0x110
 		order = sortTracks(ts, thenTitleID(thenTrackNo(byKeys(artist, album))))

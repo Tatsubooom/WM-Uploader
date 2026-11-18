@@ -70,8 +70,9 @@ func (a *App) ListDevices() ([]DeviceInfo, error) {
 
 type LibraryView struct {
 	Device  DeviceInfo       `json:"device"`
-	Tracks  []core.TrackInfo `json:"tracks"`
-	TotalMs uint64           `json:"totalMs"`
+	Tracks    []core.TrackInfo    `json:"tracks"`
+	TotalMs   uint64              `json:"totalMs"`
+	Playlists []core.PlaylistInfo `json:"playlists"`
 }
 
 // GetLibrary lists the tracks on the device.
@@ -84,7 +85,7 @@ func (a *App) GetLibrary(drive string) (*LibraryView, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &LibraryView{Device: deviceInfo(d), Tracks: lib.Tracks()}
+	v := &LibraryView{Device: deviceInfo(d), Tracks: lib.Tracks(), Playlists: lib.Playlists()}
 	if v.Tracks == nil {
 		v.Tracks = []core.TrackInfo{}
 	}
@@ -544,4 +545,36 @@ func (a *App) SetAlbumCover(drive string, id int, path string) error {
 		return err
 	}
 	return a.withLibrary(drive, func(l *core.Library) error { return l.SetAlbumCover(id, b) })
+}
+
+// ---- playlists (index = position in the list, 0-based) ----
+
+// CreatePlaylist makes a playlist with the given tracks (may be empty).
+func (a *App) CreatePlaylist(drive, name string, ids []int) error {
+	return a.withLibrary(drive, func(l *core.Library) error { _, err := l.CreatePlaylist(name, ids); return err })
+}
+
+// RenamePlaylist renames playlist i.
+func (a *App) RenamePlaylist(drive string, i int, name string) error {
+	return a.withLibrary(drive, func(l *core.Library) error { return l.RenamePlaylist(i, name) })
+}
+
+// DeletePlaylist deletes playlist i (the tracks stay).
+func (a *App) DeletePlaylist(drive string, i int) error {
+	return a.withLibrary(drive, func(l *core.Library) error { return l.DeletePlaylist(i) })
+}
+
+// AddToPlaylist appends tracks to playlist i.
+func (a *App) AddToPlaylist(drive string, i int, ids []int) error {
+	return a.withLibrary(drive, func(l *core.Library) error { return l.AddToPlaylist(i, ids) })
+}
+
+// SetPlaylistTracks replaces the tracks of playlist i (used for reordering and removing).
+func (a *App) SetPlaylistTracks(drive string, i int, ids []int) error {
+	return a.withLibrary(drive, func(l *core.Library) error { return l.SetPlaylistTracks(i, ids) })
+}
+
+// MovePlaylist moves playlist i to position to.
+func (a *App) MovePlaylist(drive string, i, to int) error {
+	return a.withLibrary(drive, func(l *core.Library) error { return l.MovePlaylist(i, to) })
 }

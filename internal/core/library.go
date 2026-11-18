@@ -360,6 +360,7 @@ func (l *Library) Remove(ids []int) error {
 	for _, id := range ids {
 		delete(l.DB.Tracks, id)
 	}
+	l.DB.RemoveFromPlaylists(ids...)
 	if err := l.Commit(); err != nil {
 		return err
 	}

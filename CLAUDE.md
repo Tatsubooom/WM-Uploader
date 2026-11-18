@@ -39,7 +39,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 実機の現在の状態: 曲ID 1 は44.1kHz/CBR256に差し替えた検証用のOMA。元の状態は `backup/walkman_20261116_212053/` にある。
 
 ## 実装状況
-- `cmd/wmcli`: devices / ls / add / rm / backup / backups / restore。`go build -o build/bin/wmcli.exe ./cmd/wmcli`
+- `cmd/wmcli`: devices / ls / add / rm / set / art / pl / rebuild / backup / backups / restore / search / fetch。`go build -o build/bin/wmcli.exe ./cmd/wmcli`
 - `internal/omg`: DB の読み書き（JSymphonic が書いた実機 DB と、決定的に作れる 11 ファイルはバイト単位で一致）
 - `internal/oma`: ea3 タグ・EA3 ヘッダ・MP3 解析。`internal/media`: ffprobe/ffmpeg。`internal/device`: 検出・バックアップ・復元。`internal/core`: 転送・削除
 - バックアップは `%LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\`（OMA はプールして重複コピーしない）
@@ -47,6 +47,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 
 - GUI: `gui/`（Wails v2 + React/TS）。`cd gui && wails build` で `gui/build/bin/WM-Uploader.exe` ができる。ドラッグ＆ドロップで転送、ジャケットを自動で探す、曲ごとにタグを編集できる。
 - 検索・ダウンロード: `internal/source`（yt-dlp を PATH から呼ぶ。同梱しない）。保存先は `%USERPROFILE%\Music\WM-Uploader`（`<動画ID>.m4a` / `.jpg` / `.info.json`）。CLI は `wmcli search [-site nico]` / `wmcli fetch [-add] [-cookies firefox]`、GUI は右ペインの「検索・ダウンロード」タブ。対応: YouTube（検索・URL）、ニコニコ動画（検索は公式のスナップショット検索API v2。yt-dlp の nicosearch は 0 件しか返さない）、X（URL のみ。`-x` で動画から音声だけ取り出す。1 ポスト複数動画はまとめて取得）。取得した曲は転送キューに入る（m4a は再エンコードなし、サムネイルがジャケット）。アーティスト名は動画情報からの候補を、幅12以内のときだけキューに入れておく（ユーザーが確認・変更してから転送）。
+- プレイリスト: `internal/omg/playlist.go`（ツリー 22）、`wmcli pl`、GUI 左ペインの「プレイリスト」タブ。グループの形式は SonicStage の DLL で確認済み、並べ方は推定（仕様 §3.7）。**実機での確認待ち（T8）。**
 - 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
 
 ## 注意

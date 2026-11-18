@@ -1,5 +1,23 @@
 export namespace core {
 	
+	export class PlaylistInfo {
+	    index: number;
+	    name: string;
+	    tracks: number[];
+	    lengthMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PlaylistInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.index = source["index"];
+	        this.name = source["name"];
+	        this.tracks = source["tracks"];
+	        this.lengthMs = source["lengthMs"];
+	    }
+	}
 	export class TrackInfo {
 	    id: number;
 	    title: string;
@@ -128,6 +146,7 @@ export namespace main {
 	    device: DeviceInfo;
 	    tracks: core.TrackInfo[];
 	    totalMs: number;
+	    playlists: core.PlaylistInfo[];
 	
 	    static createFrom(source: any = {}) {
 	        return new LibraryView(source);
@@ -138,6 +157,7 @@ export namespace main {
 	        this.device = this.convertValues(source["device"], DeviceInfo);
 	        this.tracks = this.convertValues(source["tracks"], core.TrackInfo);
 	        this.totalMs = source["totalMs"];
+	        this.playlists = this.convertValues(source["playlists"], core.PlaylistInfo);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

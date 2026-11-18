@@ -49,6 +49,8 @@ type DB struct {
 	Kept map[int][2][]byte
 	// ExInfo / ExMeta hold existing A_WM elements by content ID (ratings, play counts written by the player).
 	ExInfo, ExMeta map[[24]byte][]byte
+	// Playlists are the user playlists (tree 0x22), in display order.
+	Playlists []*Playlist
 }
 
 // Layout of the database.

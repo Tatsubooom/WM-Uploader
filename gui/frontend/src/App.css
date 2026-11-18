@@ -210,3 +210,14 @@ code { font-family: Consolas, monospace; background: var(--panel-2); padding: 1p
 .cookie-opt { display: flex; align-items: center; gap: 4px; margin-left: 12px; }
 .cookie-opt select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; font-size: 11px; padding: 1px 2px; color: var(--text); }
 .check { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; cursor: pointer; }
+
+/* ---- playlists ---- */
+.pl-new { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; }
+.pl-new input { flex: 1; min-width: 0; }
+.playlist .album-head { cursor: grab; }
+.playlist .album-meta input { width: 100%; }
+.chevron { width: 26px; padding: 2px 0; }
+.pl-empty { padding: 8px 12px; font-size: 12px; }
+.icon-btn { padding: 0 6px; min-width: 24px; line-height: 20px; }
+.playlist .track { cursor: default; }
+select.pl-add { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; color: var(--text); max-width: 220px; }

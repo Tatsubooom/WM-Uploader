@@ -62,6 +62,7 @@ func Read(dir string) (*DB, error) {
 		db.Tracks[tr.ID] = tr
 	}
 	readAlbumPics(dir, db)
+	readPlaylists(dir, db)
 	readExtended(dir, db)
 	return db, nil
 }

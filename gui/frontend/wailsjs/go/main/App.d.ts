@@ -3,6 +3,8 @@
 import {main} from '../models';
 import {source} from '../models';
 
+export function AddToPlaylist(arg1:string,arg2:number,arg3:Array<number>):Promise<void>;
+
 export function ArtistMaxCols():Promise<number>;
 
 export function ArtistWidth(arg1:string):Promise<number>;
@@ -15,6 +17,10 @@ export function ChooseCover(arg1:string):Promise<string>;
 
 export function ClearCover(arg1:string):Promise<void>;
 
+export function CreatePlaylist(arg1:string,arg2:string,arg3:Array<number>):Promise<void>;
+
+export function DeletePlaylist(arg1:string,arg2:number):Promise<void>;
+
 export function Download(arg1:Array<main.DownloadRequest>):Promise<void>;
 
 export function EditAlbum(arg1:string,arg2:main.AlbumEditRequest):Promise<void>;
@@ -22,6 +28,8 @@ export function EditAlbum(arg1:string,arg2:main.AlbumEditRequest):Promise<void>;
 export function GetLibrary(arg1:string):Promise<main.LibraryView>;
 
 export function ListDevices():Promise<Array<main.DeviceInfo>>;
+
+export function MovePlaylist(arg1:string,arg2:number,arg3:number):Promise<void>;
 
 export function MoveTracks(arg1:string,arg2:Array<number>,arg3:number):Promise<void>;
 
@@ -35,6 +43,8 @@ export function ProbeFiles(arg1:Array<string>):Promise<Array<main.QueueItem>>;
 
 export function RemoveTracks(arg1:string,arg2:Array<number>):Promise<void>;
 
+export function RenamePlaylist(arg1:string,arg2:number,arg3:string):Promise<void>;
+
 export function Search(arg1:string,arg2:string,arg3:number):Promise<Array<source.Item>>;
 
 export function SetAlbumCover(arg1:string,arg2:number,arg3:string):Promise<void>;
@@ -42,6 +52,8 @@ export function SetAlbumCover(arg1:string,arg2:number,arg3:string):Promise<void>
 export function SetCookiesBrowser(arg1:string):Promise<void>;
 
 export function SetCoverFromFile(arg1:string,arg2:string):Promise<string>;
+
+export function SetPlaylistTracks(arg1:string,arg2:number,arg3:Array<number>):Promise<void>;
 
 export function TrackCover(arg1:string,arg2:number):Promise<string>;
 

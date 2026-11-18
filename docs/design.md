@@ -234,12 +234,12 @@ type DeviceProfile struct {
 ## 9. マイルストーン（改訂版）
 
 0. ~~**M0** 実験 T2a~~ 済: MP3 は 44.1kHz のみ
-1. **M1**（実装済み。実機での確認待ち: T2, T3）Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 が **正しい速さで** 再生できること（T2, T3）。44.1kHz と 48kHz の両方で確認
-2. **M2** ジャケット: 方式A を実装 → T4。駄目なら方式B を試す
-3. **M3** ロスレス: LPCM を実装 → T5。結果に応じて既定の `LosslessMode` を決める。AAC の包み（T6）もここで
-4. **M4** プレイリスト、タグ編集、まとめての操作
-5. **M5** Wails UI（ライブラリ、転送キュー、ジャケット編集）
-6. **M6** 検索（MusicBrainz、AcoustID、CAA）と YtDlpProvider
+1. ~~**M1**~~ 済: Go CLI（backup / ls / add / rm）。T2, T3 合格
+2. ~~**M2**~~ 済: ジャケット。方式A 単独は不可。拡張レイアウト + OMA の `OMG_FENCA1` + ツリー36 の PICP/PIC0 で表示（T4）
+3. ~~**M3**~~ 済: ロスレス。LPCM は再生不可（T5）→ MP3/AAC 320k に変換。AAC は ADTS で包む（T6）
+4. **M4** プレイリスト（2026-11-18 実装、実機確認待ち: T8）、タグ編集（済）、まとめての操作（済）
+5. ~~**M5**~~ 済: Wails UI（ライブラリ、転送キュー、ジャケット編集、プレイリスト）
+6. **M6** 検索: yt-dlp（済）。MusicBrainz・CAA による曲情報の検索は未着手
 
 ## 10. ライセンス
 

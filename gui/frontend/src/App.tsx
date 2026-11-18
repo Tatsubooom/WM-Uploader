@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import {
-  ClearCover, GetLibrary, ListDevices, MoveTracks, ProbeFiles, RemoveTracks, SetAlbumCover, SetCoverFromFile,
-  TrackCover, Transfer,
+  AddToPlaylist, ClearCover, CreatePlaylist, DeletePlaylist, GetLibrary, ListDevices, MovePlaylist, MoveTracks,
+  ProbeFiles, RemoveTracks, RenamePlaylist, SetAlbumCover, SetCoverFromFile, SetPlaylistTracks, TrackCover, Transfer,
 } from '../wailsjs/go/main/App'
 import { main } from '../wailsjs/go/models'
 import { EventsOn, OnFileDrop, OnFileDropOff } from '../wailsjs/runtime/runtime'
 import AlbumEditor, { DeviceAlbum } from './AlbumEditor'
-import LibraryPane, { albumKey, coverOrder, deviceAlbums } from './LibraryPane'
+import LibraryPane, { DEV_TRACK_MIME, albumKey, coverOrder, deviceAlbums } from './LibraryPane'
+import PlaylistPane, { PlaylistOps } from './PlaylistPane'
 import QueuePane from './QueuePane'
 import SearchPane from './SearchPane'
 import { ARTIST_MAX, IMAGE_EXT, QAlbum, QTrack, albumCover, fmtBytes, fmtMs, groupIntoAlbums } from './util'
@@ -31,6 +32,7 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState<DeviceAlbum | null>(null)
   const [tab, setTab] = useState<'queue' | 'search'>('queue')
+  const [leftTab, setLeftTab] = useState<'albums' | 'playlists'>('albums')
   const editorDrop = useRef<((path: string) => void) | null>(null)
   const driveRef = useRef('')
   driveRef.current = drive
@@ -217,6 +219,47 @@ export default function App() {
     }
   }
 
+  // Runs a DB-changing playlist operation and reloads the library. Returns false on error.
+  const playlistOp = async (label: string, f: () => Promise<void>, ok?: string) => {
+    setBusy(label)
+    try {
+      await f()
+      if (ok) notify('ok', ok)
+      const v = await GetLibrary(drive)
+      setLib(v)
+      return true
+    } catch (e) {
+      notify('error', String(e))
+      return false
+    } finally {
+      setBusy('')
+    }
+  }
+  const plOps: PlaylistOps = {
+    create: (name, ids) => playlistOp('プレイリストを作成中…', () => CreatePlaylist(drive, name, ids), `プレイリスト「${name.trim()}」を作りました`),
+    rename: (i, name) => playlistOp('名前を変更中…', () => RenamePlaylist(drive, i, name)),
+    remove: i => playlistOp('プレイリストを削除中…', () => DeletePlaylist(drive, i), 'プレイリストを削除しました'),
+    add: (i, ids) => playlistOp('プレイリストに追加中…', () => AddToPlaylist(drive, i, ids),
+      `「${lib?.playlists[i]?.name}」に追加しました（すでに入っている曲は飛ばします）`),
+    setTracks: (i, ids) => playlistOp('プレイリストを更新中…', () => SetPlaylistTracks(drive, i, ids)),
+    move: (i, to) => playlistOp('並べ替え中…', () => MovePlaylist(drive, i, to)),
+  }
+  // album tab: "add the checked tracks to a playlist"
+  const addSelectedTo = async (v: string) => {
+    const ids = (lib?.tracks ?? []).filter(t => selected.has(t.id)).map(t => t.id) // library order
+    if (!ids.length || v === '') return
+    let ok: boolean
+    if (v === 'new') {
+      const names = new Set(lib?.playlists.map(p => p.name))
+      let n = (lib?.playlists.length ?? 0) + 1
+      while (names.has(`プレイリスト ${n}`)) n++
+      ok = await plOps.create(`プレイリスト ${n}`, ids)
+    } else {
+      ok = await plOps.add(Number(v), ids)
+    }
+    if (ok) setSelected(new Set())
+  }
+
   const libAlbums = useMemo(() => deviceAlbums(lib, covers), [lib, covers])
   const dev = devices.find(d => d.drive === drive)
   const usedRatio = dev && dev.totalBytes > 0 ? 1 - dev.freeBytes / dev.totalBytes : 0
@@ -251,14 +294,32 @@ export default function App() {
       <main className="panes">
         <section className="pane">
           <div className="pane-head">
-            <h2>Walkman のアルバム</h2>
+            <div className="tabs">
+              <button className={leftTab === 'albums' ? 'on' : ''} onClick={() => setLeftTab('albums')}>アルバム</button>
+              <button className={leftTab === 'playlists' ? 'on' : ''} onClick={() => setLeftTab('playlists')}
+                title="曲をここへドラッグするとプレイリストの一覧に切り替わります"
+                onDragOver={e => { if (e.dataTransfer.types.includes(DEV_TRACK_MIME)) setLeftTab('playlists') }}>
+                プレイリスト{lib && lib.playlists.length > 0 && <span className="tab-count">{lib.playlists.length}</span>}
+              </button>
+            </div>
             <div className="spacer" />
-            {selected.size > 0 && (
-              <button className="danger" onClick={() => setConfirmDelete(true)} disabled={!!busy}>{selected.size} 曲を削除</button>
+            {leftTab === 'albums' && selected.size > 0 && (
+              <>
+                <select className="pl-add" value="" disabled={!!busy} onChange={e => addSelectedTo(e.target.value)}>
+                  <option value="">{selected.size} 曲をプレイリストに追加…</option>
+                  {lib?.playlists.map(p => <option key={p.index} value={p.index}>{p.name}</option>)}
+                  <option value="new">＋ 新しいプレイリスト</option>
+                </select>
+                <button className="danger" onClick={() => setConfirmDelete(true)} disabled={!!busy}>{selected.size} 曲を削除</button>
+              </>
             )}
           </div>
-          <LibraryPane lib={lib} albums={libAlbums} selected={selected} setSelected={setSelected}
-            onEdit={setEditing} onMove={moveTracks} busy={!!busy} />
+          {leftTab === 'albums' ? (
+            <LibraryPane lib={lib} albums={libAlbums} selected={selected} setSelected={setSelected}
+              onEdit={setEditing} onMove={moveTracks} busy={!!busy} />
+          ) : (
+            <PlaylistPane lib={lib} ops={plOps} busy={!!busy} />
+          )}
         </section>
 
         <section className={`pane queue ${dragging ? 'drag' : ''}`}>

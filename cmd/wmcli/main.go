@@ -30,6 +30,7 @@ const usage = `wmcli - NW-S706F 転送ツール
   wmcli set     [-d D:] [-title T] [-artist A] [-album B] [-genre G] ID  タグを変更
   wmcli art     [-d D:] [-mode track|album|both] ID IMAGE  ジャケットを設定（-rm で削除）
                 track: OMA に 200x200 を埋め込み / album: 20P フォルダに 200/96/32 + 03GINF01
+  wmcli pl      [-d D:] ls|new|add|set|rename|mv|del ...  プレイリスト（wmcli pl で詳細）
   wmcli rebuild [-d D:]               DB を書き直す（SonicStage 形式・マウントログ付き）
   wmcli backup  [-d D:]               OMGAUDIO をバックアップ
   wmcli backups [-d D:]               バックアップの一覧
@@ -40,7 +41,7 @@ const usage = `wmcli - NW-S706F 転送ツール
                 yt-dlp で音声をダウンロード（m4a 優先、既定の保存先は Music\WM-Uploader）
                 -add: そのまま Walkman に転送（タイトルは動画の情報から、ジャケットはサムネイル）
 
-DB を書き換える操作（add / rm / restore）の前には、必ず自動でバックアップします。
+DB を書き換える操作（add / rm / set / pl / restore など）の前には、必ず自動でバックアップします。
 バックアップ先: %LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\
 `
 
@@ -89,6 +90,8 @@ func main() {
 		err = withDevice(*drive, func(d *device.Device) error { return cmdSet(d, fs.Args(), edit) })
 	case "art":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdArt(d, fs.Args(), *artMode, *rmArt) })
+	case "pl":
+		err = withDevice(*drive, func(d *device.Device) error { return cmdPlaylist(d, fs.Args()) })
 	case "rebuild":
 		err = withDevice(*drive, cmdRebuild)
 	case "backup":

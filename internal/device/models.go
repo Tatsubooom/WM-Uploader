@@ -28,7 +28,7 @@ var knownModels = []Model{
 	{PID: 0x0269, Name: "NW-A3000", Gen: 4},
 	{PID: 0x02C4, Name: "NW-E00x", Gen: 5},
 	{PID: 0x02E4, Name: "NW-S20xF", Gen: 6},
-	{PID: 0x02E3, Name: "NW-S70xF", Gen: 7},
+	{PID: 0x02E3, Name: "NW-S70xF", Gen: 7}, // confirmed with an NW-S706F (2026-11-20)
 	{PID: 0x02ED, Name: "NW-A80x", Gen: 7},
 	{PID: 0x032A, Name: "NW-A91x", Gen: 7},
 	{PID: 0x0358, Name: "NW-E02xF", Gen: 0},

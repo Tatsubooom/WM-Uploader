@@ -43,7 +43,7 @@ func Generate(db *DB) (map[string][]byte, error) {
 	}
 	ts := db.SortedTracks()
 	out := map[string][]byte{
-		FileGTRLST: genGTRLST(db.SysbAux),
+		FileGTRLST: genGTRLST(db.SysbAux, playlistLevels(db)),
 		FileCNTINF: genCNTINF(db),
 		FileCIDLST: genCIDLST(db),
 	}
@@ -83,7 +83,7 @@ func gtlbElement(tree, kind, nKeys int, keys []string, extra string) []byte {
 	return b
 }
 
-func genGTRLST(sysbAux uint32) []byte {
+func genGTRLST(sysbAux uint32, levels22 int) []byte {
 	if sysbAux == 0 {
 		sysbAux = DefaultSysbAux
 	}
@@ -94,7 +94,7 @@ func genGTRLST(sysbAux uint32) []byte {
 		gtlbElement(0x02, 3, 1, []string{"TPE1"}, ""),
 		gtlbElement(0x03, 3, 1, []string{"TALB"}, ""),
 		gtlbElement(0x04, 3, 1, []string{"TCON"}, ""),
-		gtlbElement(0x22, 2, 0, nil, ""),
+		gtlbElement(0x22, 2, levels22, nil, ""),
 		gtlbElement(0x2D, 3, 2, []string{"TPE1", "TALB"}, "TRNOTTCCTTCC"),
 	)
 	for i := 5; i <= 0x2C; i++ {

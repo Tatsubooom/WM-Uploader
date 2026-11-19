@@ -44,7 +44,11 @@ func cmdPlaylist(d *device.Device, args []string) error {
 			fmt.Println("プレイリストはありません")
 		}
 		for _, p := range ps {
-			fmt.Printf("%d. %s（%d 曲, %s）\n", p.Index+1, p.Name, len(p.Tracks), fmtMs(p.LengthMs))
+			note := ""
+			if len(p.Tracks) == 0 {
+				note = " ※空のプレイリストは本体に表示されません"
+			}
+			fmt.Printf("%d. %s（%d 曲, %s）%s\n", p.Index+1, p.Name, len(p.Tracks), fmtMs(p.LengthMs), note)
 			for _, id := range p.Tracks {
 				t := lib.DB.Tracks[id]
 				fmt.Printf("     #%-4d %s / %s\n", id, t.Title, t.Artist)

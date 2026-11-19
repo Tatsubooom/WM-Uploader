@@ -105,12 +105,12 @@ export default function PlaylistPane({ lib, ops, busy }: Props) {
                 ) : (
                   <div className="album-title">{p.name}</div>
                 )}
-                <div className="muted">{p.tracks.length} 曲 ・ {fmtMs(p.lengthMs)}</div>
+                <div className="muted">{p.tracks.length} 曲 ・ {fmtMs(p.lengthMs)}{p.tracks.length === 0 ? ' ・ 本体には表示されません' : ''}</div>
               </div>
               <button className="ghost small-btn" disabled={busy} onClick={() => setRenaming({ i: p.index, name: p.name })}>名前</button>
               <button className="ghost small-btn" disabled={busy} onClick={() => setConfirmDel(p)}>削除</button>
             </div>
-            {isOpen && p.tracks.length === 0 && <div className="muted pl-empty">「アルバム」タブから曲をドラッグして追加できます</div>}
+            {isOpen && p.tracks.length === 0 && <div className="muted pl-empty">空のプレイリストは Walkman には表示されません。「アルバム」タブから曲をドラッグして追加できます</div>}
             {isOpen && p.tracks.map((id, j) => {
               const t = byId.get(id)
               return (

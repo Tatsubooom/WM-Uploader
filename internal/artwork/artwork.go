@@ -38,14 +38,16 @@ func Prepare(src []byte, size, quality int) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// PrepareFramed is Prepare plus a 1-pixel white frame, so the picture stands out on the
-// player's black OLED screen.
+// PrepareFramed is Prepare for the device: contrast and saturation are raised, because the
+// player's small LCD looks washed out and blurry, and a 1-pixel white frame makes the picture
+// stand out on its screen.
 func PrepareFramed(src []byte, size, quality int) ([]byte, error) {
 	img, _, err := image.Decode(bytes.NewReader(src))
 	if err != nil {
 		return nil, fmt.Errorf("artwork: %w", err)
 	}
 	dst := square(img, size)
+	Enhance(dst)
 	white := color.RGBA{255, 255, 255, 255}
 	for i := 0; i < size; i++ {
 		dst.Set(i, 0, white)
@@ -76,4 +78,36 @@ func PrepareFile(path string, size, quality int) ([]byte, error) {
 		return nil, err
 	}
 	return Prepare(b, size, quality)
+}
+
+// Contrast and Saturation used by Enhance (1 = unchanged).
+const (
+	Contrast   = 1.3
+	Saturation = 1.2
+)
+
+// Enhance raises contrast (around mid grey) and saturation in place.
+func Enhance(img *image.RGBA) {
+	var lut [256]uint8
+	for i := range lut {
+		v := (float64(i)-128)*Contrast + 128
+		lut[i] = clamp(v)
+	}
+	p := img.Pix
+	for i := 0; i+3 < len(p); i += 4 {
+		r, g, b := float64(p[i]), float64(p[i+1]), float64(p[i+2])
+		y := 0.299*r + 0.587*g + 0.114*b
+		r, g, b = y+(r-y)*Saturation, y+(g-y)*Saturation, y+(b-y)*Saturation
+		p[i], p[i+1], p[i+2] = lut[clamp(r)], lut[clamp(g)], lut[clamp(b)]
+	}
+}
+
+func clamp(v float64) uint8 {
+	switch {
+	case v < 0:
+		return 0
+	case v > 255:
+		return 255
+	}
+	return uint8(v + 0.5)
 }

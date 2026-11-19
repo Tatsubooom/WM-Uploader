@@ -39,16 +39,21 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 実機の現在の状態: 曲ID 1 は44.1kHz/CBR256に差し替えた検証用のOMA。元の状態は `backup/walkman_20261116_212053/` にある。
 
 ## 実装状況
-- `cmd/wmcli`: devices / ls / add / rm / backup / backups / restore。`go build -o build/bin/wmcli.exe ./cmd/wmcli`
+- `cmd/wmcli`: devices / ls / add / rm / set / art / pl / rebuild / backup / backups / restore / search / fetch。`go build -o build/bin/wmcli.exe ./cmd/wmcli`
 - `internal/omg`: DB の読み書き（JSymphonic が書いた実機 DB と、決定的に作れる 11 ファイルはバイト単位で一致）
 - `internal/oma`: ea3 タグ・EA3 ヘッダ・MP3 解析。`internal/media`: ffprobe/ffmpeg。`internal/device`: 検出・バックアップ・復元。`internal/core`: 転送・削除
 - バックアップは `%LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\`（OMA はプールして重複コピーしない）
 - 既存 DB の `00GTRLST` SYSB の値は引き継ぐ（JSymphonic の符号バグで 0xD1010100 になっている。新規は 0xD0000000）
 
 - GUI: `gui/`（Wails v2 + React/TS）。`cd gui && wails build` で `gui/build/bin/WM-Uploader.exe` ができる。ドラッグ＆ドロップで転送、ジャケットを自動で探す、曲ごとにタグを編集できる。
+- 検索・ダウンロード: `internal/source`（yt-dlp を PATH から呼ぶ。同梱しない）。保存先は `%USERPROFILE%\Music\WM-Uploader`（`<動画ID>.m4a` / `.jpg` / `.info.json`）。CLI は `wmcli search [-site nico]` / `wmcli fetch [-add] [-cookies firefox]`、GUI は右ペインの「検索・ダウンロード」タブ。対応: YouTube（検索・URL）、ニコニコ動画（検索は公式のスナップショット検索API v2。yt-dlp の nicosearch は 0 件しか返さない）、X（URL のみ。`-x` で動画から音声だけ取り出す。1 ポスト複数動画はまとめて取得）。取得した曲は転送キューに入る（m4a は再エンコードなし、サムネイルがジャケット）。アーティスト名は動画情報からの候補を、幅12以内のときだけキューに入れておく（ユーザーが確認・変更してから転送）。
+- 曲情報の検索: `internal/meta`（MusicBrainz の release 検索・取得、Cover Art Archive。1 秒 1 回に制限し、503 は再試行。User-Agent に個人情報は入れない）。GUI は転送キューのアルバムの「曲情報を検索」で、アルバム名・曲名・曲順・ジャンル・ジャケットを反映する。アーティスト名は幅12以内のときだけ候補にする（Various Artists は使わない）。実サーバーでの確認は `go test -tags live ./internal/meta`。
+- 世代対応（2026-11-18）: `core.Identify` が 保存済みの選択 > USB VID/PID（`internal/device/models.go`、networkwm-js の devices.ts などの事実データ）> DvID.DAT（第3世代=非対応）> 拡張形式 DB（第7世代）の順で判定。`core.ProfileFor(gen)`: 第7世代=拡張レイアウト・ジャケット・AAC・アーティスト幅12、第4〜6世代=基本レイアウト（JSymphonic と同じ）・ジャケットなし・MP3 のみ（AAC も MP3 320 に変換）・幅制限なし（61 文字）。判定できないと `ErrUnknownGeneration`（GUI は世代選択、CLI は `wmcli gen N`。`%LOCALAPPDATA%\WM-Uploader\devices.json` にボリュームシリアルごとに保存）。第4〜6世代は実機未確認。NW-S706F の PID も未確認（S70xF は 0x02E3 とされる。違っても拡張形式 DB から第7世代と判定できる）。
+- プレイリスト: `internal/omg/playlist.go`（ツリー 22）、`wmcli pl`、GUI 左ペインの「プレイリスト」タブ。グループの形式は SonicStage の DLL で確認済み、並べ方は推定（仕様 §3.7）。**実機での確認待ち（T8）。**
 - 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
 
 ## 注意
+- **yt-dlp は同梱・再頒布しない。** 本体のソースは Unlicense だが、Windows 版 exe（PyInstaller）は GPLv3+ のコードを含み、全体として GPLv3+ になる。加えて、YouTube の保護を回避するツールの頒布は、日本では著作権法 120条の2 や不正競争防止法に触れるおそれがある（ドイツでは youtube-dl のホスティング事業者が敗訴、2024年に確定）。ユーザーが自分で入れた yt-dlp を呼ぶ形を続ける。
 - 実機（Walkman）を書き換える前に、`OMGAUDIO` フォルダ全体をバックアップすること。
 - アーティスト名は幅12まで（全角6 / 半角12。実機の再生画面で実測）。`wmcli add -artist` で指定し、省略すると `Unknown`。ファイルのタグにあるアーティスト名は使わない。
 - **ジャケット表示に成功（2026-11-17）。** 必要だったのは SonicStage 形式の拡張レイアウト（21ツリー、ツリー36、`A_WM`、マウントログ `AFMNTLOG.DAT`）。JSymphonic 形式だと本体が Simple Mode になり、ジャケットが出ない。画像は OMA の GEOB `OMG_FENCA1`（200px）と `20Pxx\JMiiii{P0,01,02}.JPG`（200/96/32）を ツリー36 の PICP/PIC0 から参照する。

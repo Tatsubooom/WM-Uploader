@@ -194,6 +194,20 @@ type SourceProvider interface {
 - **既存のフォルダ:** `C:\Users\<user>\Music\yt-dlp` を `LocalFolderProvider` の既定の監視先にします。
 - ダウンロードしたものの扱い（権利、利用規約）は利用者の責任とし、アプリは個人の所有曲・視聴範囲での利用を前提とします。
 
+#### 対応サイト（2026-11-17 実装）
+
+| サイト | 検索 | URL | 備考 |
+|---|---|---|---|
+| YouTube | `ytsearchN:` | 動画・プレイリスト | m4a（AAC 44.1kHz）は再エンコードなし |
+| ニコニコ動画 | 公式スナップショット検索API v2（`_context=WM-Uploader`） | 動画・マイリスト・シリーズ | yt-dlp の `nicosearch` は 0 件。音声は AAC 48kHz なので転送時に AAC 320k / 44.1kHz へ変換 |
+| X | 不可 | ポスト | 音声だけのストリームがないため `-f .../best -x --audio-format best` で取り出す。1 ポストに複数動画があると全部落ちるので、検索結果では 1 行にまとめる。ログインが要るポストは `--cookies-from-browser` |
+
+#### yt-dlp を同梱しない理由（調査結果）
+
+- **ライセンス:** ソースは Unlicense（パブリックドメイン）。ただし配布されている Windows の exe は PyInstaller で Python とライブラリを同梱しており、GPLv3+ のコードを含むため、exe 全体は GPLv3+ になる（yt-dlp README の Release Files）。同梱するなら GPLv3+ の義務（ソースの提供、ライセンス文の添付）が生じる。pip の wheel は Unlicense のみ。
+- **法的リスク:** YouTube の署名（rolling cipher）を解く処理が「技術的保護手段の回避」に当たるとして、ドイツのハンブルク地裁は 2023 年に youtube-dl のサイトをホストしていた Uberspace の責任を認め、2024 年に控訴棄却で確定した。米国では 2020 年に RIAA が DMCA 1201 条で GitHub から削除させたが、後に復活している。日本の著作権法 120条の2 と不正競争防止法も、回避を主な機能とするプログラムの公衆への譲渡を規制している。
+- **結論:** このアプリは yt-dlp を同梱・再頒布せず、利用者が自分で入れたものを PATH から呼ぶ（現状どおり）。アプリ自体を公開する場合も、yt-dlp 本体は含めない。
+
 ## 7. DeviceProfile
 
 ```go
@@ -220,12 +234,12 @@ type DeviceProfile struct {
 ## 9. マイルストーン（改訂版）
 
 0. ~~**M0** 実験 T2a~~ 済: MP3 は 44.1kHz のみ
-1. **M1**（実装済み。実機での確認待ち: T2, T3）Go CLI: `wmcli backup` / `wmcli ls` / `wmcli add x.mp3` / `wmcli rm id`。実機で MP3 が **正しい速さで** 再生できること（T2, T3）。44.1kHz と 48kHz の両方で確認
-2. **M2** ジャケット: 方式A を実装 → T4。駄目なら方式B を試す
-3. **M3** ロスレス: LPCM を実装 → T5。結果に応じて既定の `LosslessMode` を決める。AAC の包み（T6）もここで
-4. **M4** プレイリスト、タグ編集、まとめての操作
-5. **M5** Wails UI（ライブラリ、転送キュー、ジャケット編集）
-6. **M6** 検索（MusicBrainz、AcoustID、CAA）と YtDlpProvider
+1. ~~**M1**~~ 済: Go CLI（backup / ls / add / rm）。T2, T3 合格
+2. ~~**M2**~~ 済: ジャケット。方式A 単独は不可。拡張レイアウト + OMA の `OMG_FENCA1` + ツリー36 の PICP/PIC0 で表示（T4）
+3. ~~**M3**~~ 済: ロスレス。LPCM は再生不可（T5）→ MP3/AAC 320k に変換。AAC は ADTS で包む（T6）
+4. **M4** プレイリスト（2026-11-18 実装、実機確認待ち: T8）、タグ編集（済）、まとめての操作（済）
+5. ~~**M5**~~ 済: Wails UI（ライブラリ、転送キュー、ジャケット編集、プレイリスト）
+6. ~~**M6**~~ 済: 検索。yt-dlp、MusicBrainz・CAA による曲情報とジャケット（2026-11-18）。AcoustID（音声の指紋）は未着手
 
 ## 10. ライセンス
 

@@ -1,0 +1,250 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/Tatsubooom/WM-Uploader/internal/core"
+	"github.com/Tatsubooom/WM-Uploader/internal/source"
+)
+
+// downloader runs yt-dlp downloads one at a time, independently of device operations.
+type downloader struct {
+	mu      sync.Mutex
+	run     sync.Mutex // held while a download runs
+	ctx     context.Context
+	cancel  context.CancelFunc
+	pending int
+	cookies string // browser for --cookies-from-browser
+}
+
+type YtDlpStatus struct {
+	Installed bool   `json:"installed"`
+	Version   string `json:"version"`
+	Path      string `json:"path"`
+	Dir       string `json:"dir"` // download folder
+	Error     string `json:"error"`
+}
+
+// YtDlpStatus reports whether yt-dlp is installed, its version and the download folder.
+func (a *App) YtDlpStatus() YtDlpStatus {
+	var st YtDlpStatus
+	st.Dir, _ = source.DefaultDir()
+	y, err := source.Find()
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	st.Installed, st.Path = true, y.Path
+	if v, err := y.Version(a.ctx); err == nil {
+		st.Version = v
+	} else {
+		st.Error = err.Error()
+	}
+	return st
+}
+
+// ytdlp finds yt-dlp and applies the cookie setting.
+func (a *App) ytdlp() (*source.YtDlp, error) {
+	y, err := source.Find()
+	if err != nil {
+		return nil, err
+	}
+	a.dl.mu.Lock()
+	y.CookiesFrom = a.dl.cookies
+	a.dl.mu.Unlock()
+	return y, nil
+}
+
+// SetCookiesBrowser sets the browser whose login cookies yt-dlp uses ("" = none).
+func (a *App) SetCookiesBrowser(name string) error {
+	switch name {
+	case "", "firefox", "edge", "chrome", "brave", "opera", "vivaldi":
+	default:
+		return fmt.Errorf("対応していないブラウザです: %s", name)
+	}
+	a.dl.mu.Lock()
+	a.dl.cookies = name
+	a.dl.mu.Unlock()
+	return nil
+}
+
+// Search searches site ("youtube" / "niconico") with words, or lists the entries of a URL
+// (a video, playlist or X post).
+func (a *App) Search(site, query string, count int) ([]source.Item, error) {
+	y, err := a.ytdlp()
+	if err != nil {
+		return nil, err
+	}
+	return y.Search(a.ctx, site, query, count)
+}
+
+type DownloadRequest struct {
+	Key   string `json:"key"` // set by the frontend; echoed in events
+	URL   string `json:"url"`
+	Album string `json:"album"` // album name for the queue ("" = from the video metadata, else the title)
+	Split bool   `json:"split"` // cut videos with chapters into one track per chapter
+}
+
+type DownloadEvent struct {
+	Key      string      `json:"key"`
+	Status   string      `json:"status"` // "waiting", "downloading", "done", "error", "cancelled"
+	Fraction float64     `json:"fraction"`
+	Message  string      `json:"message"`
+	Items    []QueueItem `json:"items,omitempty"` // set when done (several for an X post with several videos)
+}
+
+func (a *App) emitDL(e DownloadEvent) { runtime.EventsEmit(a.ctx, "download:progress", e) }
+
+// Download queues downloads; they run one by one in the background. Each finished download is
+// analysed like a dropped file and sent with a "download:progress" event (status "done").
+func (a *App) Download(reqs []DownloadRequest) error {
+	y, err := a.ytdlp()
+	if err != nil {
+		return err
+	}
+	dir, err := source.DefaultDir()
+	if err != nil {
+		return err
+	}
+	d := &a.dl
+	d.mu.Lock()
+	if d.ctx == nil || d.ctx.Err() != nil {
+		d.ctx, d.cancel = context.WithCancel(a.ctx)
+	}
+	ctx := d.ctx
+	d.pending += len(reqs)
+	d.mu.Unlock()
+	for _, r := range reqs {
+		a.emitDL(DownloadEvent{Key: r.Key, Status: "waiting"})
+	}
+	go func() {
+		for _, r := range reqs {
+			a.downloadOne(ctx, y, dir, r)
+			d.mu.Lock()
+			d.pending--
+			d.mu.Unlock()
+		}
+	}()
+	return nil
+}
+
+func (a *App) downloadOne(ctx context.Context, y *source.YtDlp, dir string, r DownloadRequest) {
+	d := &a.dl
+	d.run.Lock()
+	defer d.run.Unlock()
+	if ctx.Err() != nil {
+		a.emitDL(DownloadEvent{Key: r.Key, Status: "cancelled", Message: "取り消しました"})
+		return
+	}
+	a.emitDL(DownloadEvent{Key: r.Key, Status: "downloading", Fraction: -1})
+	res, err := y.Fetch(ctx, r.URL, dir, func(p source.Progress) {
+		a.emitDL(DownloadEvent{Key: r.Key, Status: "downloading", Fraction: p.Fraction})
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			a.emitDL(DownloadEvent{Key: r.Key, Status: "cancelled", Message: "取り消しました"})
+		} else {
+			a.emitDL(DownloadEvent{Key: r.Key, Status: "error", Message: err.Error()})
+		}
+		return
+	}
+	var items []QueueItem
+	var errs []string
+	for i, d := range res {
+		if r.Split {
+			parts, err := source.SplitChapters(ctx, d)
+			if err != nil {
+				errs = append(errs, err.Error())
+			} else if len(parts) > 0 {
+				items = append(items, a.chapterItems(d, parts, r.Album)...)
+				continue
+			}
+		}
+		it := a.probeOne(d.Audio, false)
+		if it.Error != "" {
+			errs = append(errs, it.Error)
+			continue
+		}
+		if d.Info != nil {
+			it.Title = d.Info.SongTitle()
+			it.Album = strings.TrimSpace(d.Info.Album)
+			if d.Info.TrackNumber > 0 {
+				it.TrackNo = d.Info.TrackNumber
+			}
+			// only a suggestion the user sees and can edit in the queue; too long names are left out
+			if ar := d.Info.ArtistName(); ar != "" && a.artistFits(ar) {
+				it.Artist, it.ArtistWidth = ar, core.DisplayWidth(ar)
+			}
+		}
+		if al := strings.TrimSpace(r.Album); al != "" {
+			it.Album = al
+		} else if len(res) > 1 && it.Album == "" && len(items) > 0 {
+			it.Album = items[0].Album // several videos of one post stay in one album
+		} else if len(res) > 1 && it.Album == "" {
+			it.Album = it.Title
+		}
+		if len(res) > 1 && it.TrackNo == 0 {
+			it.TrackNo = i + 1
+		}
+		items = append(items, it)
+	}
+	if len(items) == 0 {
+		a.emitDL(DownloadEvent{Key: r.Key, Status: "error", Message: strings.Join(errs, "; ")})
+		return
+	}
+	a.emitDL(DownloadEvent{Key: r.Key, Status: "done", Fraction: 1, Items: items})
+}
+
+// chapterItems turns the chapters of one video into the tracks of one album
+// (named after the video unless album is given).
+func (a *App) chapterItems(d *source.Download, parts []source.Part, album string) []QueueItem {
+	album = strings.TrimSpace(album)
+	if album == "" {
+		album = strings.TrimSpace(d.Info.Album)
+	}
+	if album == "" {
+		album = d.Info.SongTitle()
+	}
+	var items []QueueItem
+	for _, p := range parts {
+		it := a.probeOne(p.Path, true)
+		if it.Error != "" {
+			continue
+		}
+		it.Title, it.Album, it.TrackNo = p.Title, album, p.No
+		if ar := d.Info.ArtistName(); ar != "" && a.artistFits(ar) {
+			it.Artist, it.ArtistWidth = ar, core.DisplayWidth(ar)
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
+// CancelDownloads stops the running download and drops the waiting ones.
+func (a *App) CancelDownloads() {
+	a.dl.mu.Lock()
+	if a.dl.cancel != nil {
+		a.dl.cancel()
+	}
+	a.dl.mu.Unlock()
+}
+
+// OpenDownloadFolder shows the download folder in Explorer.
+func (a *App) OpenDownloadFolder() error {
+	dir, err := source.DefaultDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return exec.Command("explorer", dir).Start()
+}

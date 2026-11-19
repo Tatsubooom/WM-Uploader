@@ -291,13 +291,18 @@ func genExtended(db *DB) (map[string][]byte, error) {
 		FileCNTINF: genCNTINF(db),
 		FileCIDLST: genCIDLST(db),
 	}
-	keys := map[int]uint32{0x22: 0}
 	put := func(id int, tree, ginf []byte) {
 		out[treeFile(id)] = tree
 		out[ginfFile(id)] = ginf
 	}
+	plTree, plGinf, plKey, err := genPlaylists(db)
+	if err != nil {
+		return nil, err
+	}
+	put(0x22, plTree, plGinf)
+	keys := map[int]uint32{0x22: plKey}
 	// base trees, same as the basic layout
-	for _, id := range []int{0x01, 0x02, 0x03, 0x04, 0x22} {
+	for _, id := range []int{0x01, 0x02, 0x03, 0x04} {
 		tree, ginf, err := genTree(id, ts, db.AlbumPics)
 		if err != nil {
 			return nil, err

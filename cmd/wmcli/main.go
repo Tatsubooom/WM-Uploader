@@ -11,16 +11,20 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Tatsubooom/WM-Uploader/internal/archive"
 	"github.com/Tatsubooom/WM-Uploader/internal/core"
 	"github.com/Tatsubooom/WM-Uploader/internal/device"
 	"github.com/Tatsubooom/WM-Uploader/internal/media"
 	"github.com/Tatsubooom/WM-Uploader/internal/omg"
+	"github.com/Tatsubooom/WM-Uploader/internal/source"
 )
 
 const usage = `wmcli - NW-S706F 転送ツール
 
 使い方:
-  wmcli devices                       接続中の Walkman を一覧表示
+  wmcli devices                       接続中の Walkman を一覧表示（機種・世代つき）
+  wmcli info    [-d D:]               機種・世代と、使える機能を表示
+  wmcli gen     [-d D:] N             世代を指定して記憶する（4〜7。0 で自動判定に戻す）
   wmcli ls      [-d D:]               曲の一覧
   wmcli add     [-d D:] [-n] [-artist A] FILE...  曲を転送（-n: 予定だけ表示）
                 アーティスト名は全角6/半角12文字まで。省略すると Unknown
@@ -28,12 +32,18 @@ const usage = `wmcli - NW-S706F 転送ツール
   wmcli set     [-d D:] [-title T] [-artist A] [-album B] [-genre G] ID  タグを変更
   wmcli art     [-d D:] [-mode track|album|both] ID IMAGE  ジャケットを設定（-rm で削除）
                 track: OMA に 200x200 を埋め込み / album: 20P フォルダに 200/96/32 + 03GINF01
+  wmcli pl      [-d D:] ls|new|add|set|rename|mv|del ...  プレイリスト（wmcli pl で詳細）
   wmcli rebuild [-d D:]               DB を書き直す（SonicStage 形式・マウントログ付き）
   wmcli backup  [-d D:]               OMGAUDIO をバックアップ
   wmcli backups [-d D:]               バックアップの一覧
   wmcli restore [-d D:] NAME          バックアップから復元
+  wmcli search  [-site youtube|nico] [-count N] 語句|URL
+                曲を検索（URL ならその動画・プレイリスト・ポストの中身。X は URL のみ）
+  wmcli fetch   [-o DIR] [-split] [-cookies firefox|edge|chrome] [-add [-d D:] [-artist A] [-album B]] URL|ID...
+                yt-dlp で音声をダウンロード（m4a 優先、既定の保存先は Music\WM-Uploader）
+                -add: そのまま Walkman に転送（タイトルは動画の情報から、ジャケットはサムネイル）
 
-DB を書き換える操作（add / rm / restore）の前には、必ず自動でバックアップします。
+DB を書き換える操作（add / rm / set / pl / restore など）の前には、必ず自動でバックアップします。
 バックアップ先: %LOCALAPPDATA%\WM-Uploader\backup\<ボリュームシリアル>\
 `
 
@@ -50,6 +60,12 @@ func main() {
 	preferMP3 := fs.Bool("mp3", false, "add: 変換が必要なとき AAC ではなく MP3 にする")
 	rmArt := fs.Bool("rm", false, "art: ジャケットを削除")
 	artMode := fs.String("mode", "both", "art: track / album / both")
+	count := fs.Int("count", 15, "search: 件数")
+	outDir := fs.String("o", "", "fetch: 保存先フォルダ")
+	fetchAdd := fs.Bool("add", false, "fetch: ダウンロード後に Walkman へ転送")
+	split := fs.Bool("split", false, "fetch: チャプターのある動画を曲ごとに分ける")
+	site := fs.String("site", "youtube", "search: youtube / nico")
+	cookies := fs.String("cookies", "", "search/fetch: ログイン情報を使うブラウザ（X で必要なことがある）")
 	var edit core.TagEdit
 	strFlag := func(name string, dst **string) {
 		fs.Func(name, name+" を変更", func(v string) error { *dst = &v; return nil })
@@ -66,6 +82,10 @@ func main() {
 		err = cmdDevices()
 	case "ls":
 		err = withDevice(*drive, cmdLs)
+	case "info":
+		err = withDevice(*drive, cmdInfo)
+	case "gen":
+		err = withDevice(*drive, func(d *device.Device) error { return cmdGen(d, fs.Args()) })
 	case "add":
 		err = withDevice(*drive, func(d *device.Device) error {
 			return cmdAdd(d, fs.Args(), *dry, *kbps, edit.Artist, *preferMP3)
@@ -76,6 +96,8 @@ func main() {
 		err = withDevice(*drive, func(d *device.Device) error { return cmdSet(d, fs.Args(), edit) })
 	case "art":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdArt(d, fs.Args(), *artMode, *rmArt) })
+	case "pl":
+		err = withDevice(*drive, func(d *device.Device) error { return cmdPlaylist(d, fs.Args()) })
 	case "rebuild":
 		err = withDevice(*drive, cmdRebuild)
 	case "backup":
@@ -84,6 +106,10 @@ func main() {
 		err = withDevice(*drive, cmdBackups)
 	case "restore":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdRestore(d, fs.Args()) })
+	case "search":
+		err = cmdSearch(*site, strings.Join(fs.Args(), " "), *count, *cookies)
+	case "fetch":
+		err = cmdFetch(fs.Args(), *outDir, *fetchAdd, *split, *drive, edit, *cookies)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
@@ -120,6 +146,7 @@ func cmdDevices() error {
 	}
 	for _, d := range ds {
 		fmt.Println(d)
+		fmt.Println("  " + describe(core.Identify(d)))
 	}
 	return nil
 }
@@ -175,9 +202,24 @@ func expandArgs(args []string) ([]string, error) {
 			return nil, fmt.Errorf("ファイルがありません: %s", a)
 		}
 		for _, m := range ms {
-			if st, err := os.Stat(m); err == nil && !st.IsDir() {
-				out = append(out, m)
+			st, err := os.Stat(m)
+			if err != nil || st.IsDir() {
+				continue
 			}
+			if strings.EqualFold(filepath.Ext(m), ".zip") {
+				root, err := source.DefaultDir()
+				if err != nil {
+					return nil, err
+				}
+				dir, files, err := archive.Extract(m, filepath.Join(root, "imports"))
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", filepath.Base(m), err)
+				}
+				fmt.Printf("展開: %s → %s（%d 曲）\n", filepath.Base(m), dir, len(files))
+				out = append(out, files...)
+				continue
+			}
+			out = append(out, m)
 		}
 	}
 	return out, nil
@@ -187,9 +229,6 @@ func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *str
 	artist := ""
 	if artistFlag != nil {
 		artist = *artistFlag
-	}
-	if _, err := core.NormalizeArtist(artist); err != nil {
-		return err
 	}
 	if err := media.Available(); err != nil {
 		return err
@@ -203,6 +242,9 @@ func cmdAdd(d *device.Device, args []string, dry bool, kbps int, artistFlag *str
 	}
 	lib, err := core.Open(d)
 	if err != nil {
+		return err
+	}
+	if _, err := lib.NormalizeArtist(artist); err != nil { // the width limit depends on the model
 		return err
 	}
 	if !dry {

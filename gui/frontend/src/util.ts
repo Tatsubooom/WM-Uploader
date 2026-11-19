@@ -1,6 +1,11 @@
 import { main } from '../wailsjs/go/models'
 
-export const ARTIST_MAX = 12
+/** Limits of the player shown now; App sets them from LibraryView.profile when a player is opened. */
+export const limits = { artistMax: 12, covers: true, aac: true }
+/** artistMax 0 = no width limit (older players): only the 61-character DB limit, checked by the backend. */
+export const artistOver = (w: number) => limits.artistMax > 0 && w > limits.artistMax
+export const artistLimitText = () =>
+  limits.artistMax > 0 ? `全角 ${limits.artistMax / 2} 文字 / 半角 ${limits.artistMax} 文字まで` : '61 文字まで'
 export const IMAGE_EXT = /\.(jpe?g|png|webp)$/i
 export const TRACK_MIME = 'application/x-wmu-track'
 
@@ -57,7 +62,7 @@ export function groupIntoAlbums(existing: QAlbum[], items: main.QueueItem[]): QA
     if (!al) {
       al = {
         gid: newGid(), key, name: it.album || (it.fromFolder ? it.folder : it.title),
-        artist: '', artistWidth: 0, coverKey: '', coverUrl: '', tracks: [],
+        artist: it.artist || '', artistWidth: it.artist ? it.artistWidth : 0, coverKey: '', coverUrl: '', tracks: [],
       }
       out.push(al)
     }

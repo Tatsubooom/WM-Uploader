@@ -48,7 +48,7 @@ func fakeLibrary(t *testing.T) (*Library, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib, err := Open(d)
+	lib, err := OpenGen(d, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestAlbumCoverMoveAndFill(t *testing.T) {
 		t.Errorf("moved = %+v", moved)
 	}
 	// reopen from disk: the move and the track number survive
-	lib2, err := Open(lib.Dev)
+	lib2, err := OpenGen(lib.Dev, 7)
 	if err != nil {
 		t.Fatal(err)
 	}

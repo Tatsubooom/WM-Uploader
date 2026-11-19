@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArtistWidth, EditAlbum, PickImage, PreviewImage, RemoveTracks } from '../wailsjs/go/main/App'
 import { core, main } from '../wailsjs/go/models'
-import { ARTIST_MAX, TRACK_MIME, fmtMs } from './util'
+import { TRACK_MIME, artistLimitText, artistOver, fmtMs, limits } from './util'
 
 export type DeviceAlbum = { artist: string; album: string; tracks: core.TrackInfo[]; cover: string }
 
@@ -79,7 +79,7 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
       <div className="modal editor" onClick={e => e.stopPropagation()}>
         <h3>アルバムを編集</h3>
         <div className="editor-top">
-          <div className="editor-cover" data-cover-drop="editor">
+          {limits.covers ? <div className="editor-cover" data-cover-drop="editor">
             <button className="cover huge" disabled={saving} title="クリックで画像を選択（画像をドロップしても変更できます）"
               onClick={async () => { const p = await PickImage(); if (p) useImage(p) }}>
               {cover && !clearCover ? <img src={cover} alt="" /> : <span>ジャケット<br />なし</span>}
@@ -87,16 +87,16 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
             {(cover && !clearCover) && (
               <button className="link" disabled={saving} onClick={() => { setClearCover(true); setCoverPath('') }}>画像を外す</button>
             )}
-          </div>
+          </div> : <div className="editor-cover muted small">この機種は<br />ジャケットを<br />表示できません</div>}
           <div className="editor-fields">
             <label>アルバム名<input value={name} onChange={e => setName(e.target.value)} placeholder="Unknown Album" /></label>
             <label>アーティスト
               <div className="row">
                 <input value={artist} onChange={e => setArtist(e.target.value)} placeholder="Unknown" />
-                <span className={`count ${width > ARTIST_MAX ? 'over' : ''}`}>{width}/{ARTIST_MAX}</span>
+                {limits.artistMax > 0 && <span className={`count ${artistOver(width) ? 'over' : ''}`}>{width}/{limits.artistMax}</span>}
               </div>
             </label>
-            <div className="muted small">アーティスト名は全角 6 文字 / 半角 12 文字まで（Walkman の再生画面の幅）。</div>
+            <div className="muted small">アーティスト名は{artistLimitText()}{limits.artistMax > 0 ? '（Walkman の再生画面の幅）' : ''}。</div>
           </div>
         </div>
         <div className="muted small">曲順（ドラッグか ↑↓ で並べ替え。この順番が曲番号になります）</div>
@@ -136,7 +136,7 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
               <button className="danger" disabled={saving} onClick={() => setConfirmDelete(true)}>アルバムを削除</button>
               <div className="spacer" />
               <button className="ghost" disabled={saving} onClick={() => onClose(false)}>キャンセル</button>
-              <button className="primary" disabled={saving || width > ARTIST_MAX} onClick={save}>{saving ? '保存中…' : '保存'}</button>
+              <button className="primary" disabled={saving || artistOver(width)} onClick={save}>{saving ? '保存中…' : '保存'}</button>
             </>
           )}
         </div>

@@ -183,3 +183,19 @@ func TranscodeAAC(ctx context.Context, src, dst string, kbps, channels int) erro
 	}
 	return nil
 }
+
+// CutCopy copies the audio of src between start and end seconds (end <= 0 = to the end) into dst
+// without re-encoding. -ss/-to are input options, so both are on the source timeline.
+// AAC cuts land on frame boundaries (~23 ms).
+func CutCopy(ctx context.Context, src, dst string, start, end float64) error {
+	args := []string{"-v", "error", "-y", "-ss", strconv.FormatFloat(start, 'f', 3, 64)}
+	if end > start {
+		args = append(args, "-to", strconv.FormatFloat(end, 'f', 3, 64))
+	}
+	args = append(args, "-i", src, "-vn", "-map", "0:a:0", "-map_metadata", "-1", "-c:a", "copy", dst)
+	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

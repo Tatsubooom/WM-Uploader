@@ -48,6 +48,9 @@ func (l *Library) rewriteTag(id int, edit func([]oma.Frame) []oma.Frame) error {
 // SetTrackCover embeds src (any JPEG/PNG/WebP) as the 200x200 OMG_FENCA1 cover of a track;
 // nil removes the cover. The DB is not changed.
 func (l *Library) SetTrackCover(id int, src []byte) error {
+	if src != nil && !l.Profile.Covers {
+		return ErrNoCovers
+	}
 	if _, ok := l.DB.Tracks[id]; !ok {
 		return fmt.Errorf("曲ID %d はありません", id)
 	}
@@ -107,6 +110,9 @@ func (l *Library) freeThumbNumber(start int) int {
 // PICP / PIC0 of its group. Existing files are left untouched (see freeThumbNumber).
 // Call Commit afterwards.
 func (l *Library) SetAlbumThumbs(id int, src []byte) error {
+	if !l.Profile.Covers {
+		return ErrNoCovers
+	}
 	t, ok := l.DB.Tracks[id]
 	if !ok {
 		return fmt.Errorf("曲ID %d はありません", id)
@@ -185,9 +191,12 @@ func (l *Library) EditAlbum(e AlbumEdit) error {
 	if len(e.Tracks) == 0 {
 		return fmt.Errorf("曲がありません")
 	}
-	artist, err := NormalizeArtist(e.Artist)
+	artist, err := l.NormalizeArtist(e.Artist)
 	if err != nil {
 		return err
+	}
+	if e.Cover != nil && !l.Profile.Covers {
+		return ErrNoCovers
 	}
 	first, ok := l.DB.Tracks[e.Tracks[0].ID]
 	if !ok {
@@ -308,6 +317,9 @@ func (l *Library) MoveTracks(ids []int, target int) error {
 // SetAlbumCover sets src as the cover of every track of the album of track id and as its album
 // thumbnails. Call Commit afterwards.
 func (l *Library) SetAlbumCover(id int, src []byte) error {
+	if !l.Profile.Covers {
+		return ErrNoCovers
+	}
 	t, ok := l.DB.Tracks[id]
 	if !ok {
 		return fmt.Errorf("曲ID %d はありません", id)

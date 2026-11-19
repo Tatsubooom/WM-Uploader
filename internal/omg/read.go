@@ -62,6 +62,7 @@ func Read(dir string) (*DB, error) {
 		db.Tracks[tr.ID] = tr
 	}
 	readAlbumPics(dir, db)
+	readPlaylists(dir, db)
 	readExtended(dir, db)
 	return db, nil
 }
@@ -148,4 +149,15 @@ func readExtended(dir string, db *DB) {
 			}
 		}
 	}
+}
+
+// IsExtendedDir reports whether the OMGAUDIO folder holds SonicStage's extended layout
+// (21 declared trees), which only the 2006-2007 players (generation 7) use.
+func IsExtendedDir(dir string) bool {
+	g, err := ReadFile(dir, FileGTRLST)
+	if err != nil {
+		return false
+	}
+	t, err := ParseTable(g)
+	return err == nil && t.Class("GTLB") != nil && t.Class("GTLB").Aux1 == uint32(len(extTrees))
 }

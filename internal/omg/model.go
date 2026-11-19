@@ -7,12 +7,9 @@ import (
 	"strings"
 )
 
-// Protection values stored in 04CNTINF and the OMA EA3 header.
-const (
-	ProtectNone         uint16 = 0xFFFF
-	ProtectEncryptedMP3 uint16 = 0xFFFE
-	ProtectLSI          uint16 = 0x0001
-)
+// ProtectNone is the protection value stored in 04CNTINF and the OMA EA3 header.
+// This tool only writes unprotected files; it has no encryption or DRM support.
+const ProtectNone uint16 = 0xFFFF
 
 // MaxTrackID is the largest usable track ID (16-bit).
 const MaxTrackID = 0xFFFF
@@ -49,6 +46,8 @@ type DB struct {
 	Kept map[int][2][]byte
 	// ExInfo / ExMeta hold existing A_WM elements by content ID (ratings, play counts written by the player).
 	ExInfo, ExMeta map[[24]byte][]byte
+	// Playlists are the user playlists (tree 0x22), in display order.
+	Playlists []*Playlist
 }
 
 // Layout of the database.

@@ -48,7 +48,7 @@ func isExtended(db *DB) bool { return db.Layout == LayoutExtended }
 
 // ---- 00GTRLST / 02TREINF ----
 
-func genGTRLSTExtended() []byte {
+func genGTRLSTExtended(levels22 int) []byte {
 	sysb := Class{Magic: "SYSB", Size: 0x50, Aux1: DefaultSysbAux, Elements: [][]byte{make([]byte, 0x50)}, Length: 0x70}
 	gtlb := Class{Magic: "GTLB", Size: 0x50, Aux1: uint32(len(extTrees)), Aux2: 0x04070000}
 	used := map[int]bool{}
@@ -63,6 +63,8 @@ func genGTRLSTExtended() []byte {
 			gtlb.Elements = append(gtlb.Elements, gtlbElement(t.id, t.kind, t.levels, []string{"TCON"}, ""))
 		case 0x36:
 			gtlb.Elements = append(gtlb.Elements, gtlbElement(t.id, t.kind, t.levels, []string{"TPE1", "TALB"}, "TRNOTTCCTTCC"))
+		case 0x22:
+			gtlb.Elements = append(gtlb.Elements, gtlbElement(t.id, t.kind, levels22, nil, ""))
 		default:
 			gtlb.Elements = append(gtlb.Elements, gtlbElement(t.id, t.kind, t.levels, nil, ""))
 		}
@@ -413,7 +415,7 @@ func genExtended(db *DB) (map[string][]byte, error) {
 		}
 	}
 
-	out[FileGTRLST] = genGTRLSTExtended()
+	out[FileGTRLST] = genGTRLSTExtended(playlistLevels(db))
 	out[FileTREINF] = genTREINFExtended(total, keys)
 	info, meta := genAWM(db)
 	out[DirAWM+"/"+FileExInfo] = info

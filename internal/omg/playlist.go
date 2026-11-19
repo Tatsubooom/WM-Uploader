@@ -12,6 +12,17 @@ import "fmt"
 
 const playlistRecSize = 0x310
 
+// playlistLevels is the level count declared for tree 0x22 in 00GTRLST. SonicStage's database
+// without playlists declares 0. With 0 and playlist groups present, the NW-S706F lists every group
+// and title as a separate broken entry (2026-11-20), so like the bookmark trees (also type 2) we
+// declare one level when there are playlists. [experiment, T8]
+func playlistLevels(db *DB) int {
+	if len(db.Playlists) > 0 {
+		return 1
+	}
+	return 0
+}
+
 // Playlist is one user playlist. Tracks are track IDs in play order.
 type Playlist struct {
 	Name   string

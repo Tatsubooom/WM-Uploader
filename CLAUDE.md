@@ -50,6 +50,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 曲情報の検索: `internal/meta`（MusicBrainz の release 検索・取得、Cover Art Archive。1 秒 1 回に制限し、503 は再試行。User-Agent に個人情報は入れない）。GUI は転送キューのアルバムの「曲情報を検索」で、アルバム名・曲名・曲順・ジャンル・ジャケットを反映する。アーティスト名は幅12以内のときだけ候補にする（Various Artists は使わない）。実サーバーでの確認は `go test -tags live ./internal/meta`。
 - 世代対応（2026-11-18）: `core.Identify` が 保存済みの選択 > USB VID/PID（`internal/device/models.go`、networkwm-js の devices.ts などの事実データ）> DvID.DAT（第3世代=非対応）> 拡張形式 DB（第7世代）の順で判定。`core.ProfileFor(gen)`: 第7世代=拡張レイアウト・ジャケット・AAC・アーティスト幅12、第4〜6世代=基本レイアウト（JSymphonic と同じ）・ジャケットなし・MP3 のみ（AAC も MP3 320 に変換）・幅制限なし（61 文字）。判定できないと `ErrUnknownGeneration`（GUI は世代選択、CLI は `wmcli gen N`。`%LOCALAPPDATA%\WM-Uploader\devices.json` にボリュームシリアルごとに保存）。第4〜6世代は実機未確認。NW-S706F の PID は **054C:02E3**（実機で確認、2026-11-20。INQUIRY は "SONY WALKMAN"）。
 - プレイリスト: `internal/omg/playlist.go`（ツリー 22）、`wmcli pl`、GUI 左ペインの「プレイリスト」タブ。グループの形式は SonicStage の DLL で確認済み、**実機で確認済み（T8、2026-11-20）: 00GTRLST でツリー 22 を levels=1 と宣言しないと、本体がグループと曲をばらばらに読んで壊れる（SonicStage の空 DB は 0）。** 空のプレイリストは本体に表示されない（害はなく、DB には残る。曲を足すと表示される。2026-11-21 に確認）。
+- 上限（T7）: グループ 2040・1893 曲の DB を実機ですぐ読めた（2026-11-21）。
 - 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
 
 ## 注意

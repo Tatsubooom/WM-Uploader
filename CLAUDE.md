@@ -33,7 +33,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 実機の初回バックアップ: `backup/walkman_20261116_204839/`（git対象外）。JSymphonicで1曲転送済みの状態。
 - SonicStageのDB書き込み本体は `AuraPACAPI.dll`（`CkoDeviceFormatFrank`）。
 - ジャケットの候補は2つ。A: OMAのea3にGEOB `OMG_FTHBL`（image/jpeg）を埋め込む。B: `OMGAUDIO\20Pxx\*.JPG` を置き、03GINF01の `PICP`/`PIC0` から参照する。どちらが使えるかは実機テストで決める。
-- ロスレス: ATRAC Advanced Losslessは自前では書けない。**リニアPCM（codec 4）は実機で再生不可（3通りのヘッダで確認、2026-11-17）。** ロスレス音源は MP3 320kbps に変換する（AAC 320 は T6 で検証予定）。
+- ロスレス: ATRAC Advanced Losslessは自前では書けない。**リニアPCM（codec 4）は実機で再生不可（3通りのヘッダで確認、2026-11-17）。** ロスレス音源は AAC 320kbps に変換する（T6 で再生と音を確認、2026-11-21。`-mp3` で MP3 320）。
 - DBの文字列は1フィールド61 UTF-16コード単位まで。
 - **MP3は44.1kHzだけが正しく再生される（実機で確認済み）。** 48kHzは遅く低く鳴り、fileProps[3]を書き換えても直らない。44.1kHz以外は必ず変換してから転送する。
 - 実機の現在の状態: 曲ID 1 は44.1kHz/CBR256に差し替えた検証用のOMA。元の状態は `backup/walkman_20261116_212053/` にある。
@@ -49,7 +49,7 @@ SonicStage 4.3 ULTIMATEをWindows 11に入れたところ、古いカーネル�
 - 検索・ダウンロード: `internal/source`（yt-dlp を PATH から呼ぶ。同梱しない）。保存先は `%USERPROFILE%\Music\WM-Uploader`（`<動画ID>.m4a` / `.jpg` / `.info.json`）。CLI は `wmcli search [-site nico]` / `wmcli fetch [-add] [-cookies firefox]`、GUI は右ペインの「検索・ダウンロード」タブ。対応: YouTube（検索・URL）、ニコニコ動画（検索は公式のスナップショット検索API v2。yt-dlp の nicosearch は 0 件しか返さない）、X（URL のみ。`-x` で動画から音声だけ取り出す。1 ポスト複数動画はまとめて取得）。取得した曲は転送キューに入る（m4a は再エンコードなし、サムネイルがジャケット）。アーティスト名は動画情報からの候補を、幅12以内のときだけキューに入れておく（ユーザーが確認・変更してから転送）。
 - 曲情報の検索: `internal/meta`（MusicBrainz の release 検索・取得、Cover Art Archive。1 秒 1 回に制限し、503 は再試行。User-Agent に個人情報は入れない）。GUI は転送キューのアルバムの「曲情報を検索」で、アルバム名・曲名・曲順・ジャンル・ジャケットを反映する。アーティスト名は幅12以内のときだけ候補にする（Various Artists は使わない）。実サーバーでの確認は `go test -tags live ./internal/meta`。
 - 世代対応（2026-11-18）: `core.Identify` が 保存済みの選択 > USB VID/PID（`internal/device/models.go`、networkwm-js の devices.ts などの事実データ）> DvID.DAT（第3世代=非対応）> 拡張形式 DB（第7世代）の順で判定。`core.ProfileFor(gen)`: 第7世代=拡張レイアウト・ジャケット・AAC・アーティスト幅12、第4〜6世代=基本レイアウト（JSymphonic と同じ）・ジャケットなし・MP3 のみ（AAC も MP3 320 に変換）・幅制限なし（61 文字）。判定できないと `ErrUnknownGeneration`（GUI は世代選択、CLI は `wmcli gen N`。`%LOCALAPPDATA%\WM-Uploader\devices.json` にボリュームシリアルごとに保存）。第4〜6世代は実機未確認。NW-S706F の PID は **054C:02E3**（実機で確認、2026-11-20。INQUIRY は "SONY WALKMAN"）。
-- プレイリスト: `internal/omg/playlist.go`（ツリー 22）、`wmcli pl`、GUI 左ペインの「プレイリスト」タブ。グループの形式は SonicStage の DLL で確認済み、**実機で確認済み（T8、2026-11-20）: 00GTRLST でツリー 22 を levels=1 と宣言しないと、本体がグループと曲をばらばらに読んで壊れる（SonicStage の空 DB は 0）。** 空のプレイリストは本体に表示されない（害はなく、DB には残る）。
+- プレイリスト: `internal/omg/playlist.go`（ツリー 22）、`wmcli pl`、GUI 左ペインの「プレイリスト」タブ。グループの形式は SonicStage の DLL で確認済み、**実機で確認済み（T8、2026-11-20）: 00GTRLST でツリー 22 を levels=1 と宣言しないと、本体がグループと曲をばらばらに読んで壊れる（SonicStage の空 DB は 0）。** 空のプレイリストは本体に表示されない（害はなく、DB には残る。曲を足すと表示される。2026-11-21 に確認）。
 - 2026-11-17: 実機の曲をすべて削除した（空の拡張形式 DB）。`20P` に使われていない JPG が 8 枚残っている（Apex One 対策で消していない）。
 
 ## 注意

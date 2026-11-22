@@ -7,10 +7,18 @@ export const artistOver = (w: number) => limits.artistMax > 0 && w > limits.arti
 export const artistLimitText = () =>
   limits.artistMax > 0 ? `全角 ${limits.artistMax / 2} 文字 / 半角 ${limits.artistMax} 文字まで` : '61 文字まで'
 export const IMAGE_EXT = /\.(jpe?g|png|webp)$/i
+/** a track of the transfer queue being dragged: its queue ID */
 export const TRACK_MIME = 'application/x-wmu-track'
-/** a search result dragged onto an album on the player: JSON {id, url, title} */
+/** songs on the player being dragged: JSON {ids, from} (from = playlist index, -1 = not from a playlist) */
+export const DEV_TRACK_MIME = 'application/x-wmu-devtrack'
+export type DraggedSongs = { ids: number[]; from: number }
+/** a playlist being dragged (to reorder): its index */
+export const PLAYLIST_MIME = 'application/x-wmu-playlist'
+/** a search result dragged onto a playlist: JSON {id, url, title} */
 export const VIDEO_MIME = 'application/x-wmu-video'
 export type DraggedVideo = { id: string; url: string; title: string }
+/** names on the player: 61 UTF-16 code units */
+export const NAME_MAX = 61
 
 export function fmtMs(ms: number) {
   const s = Math.round(ms / 1000)
@@ -23,48 +31,33 @@ export function fmtBytes(n: number) {
   return `${(n / (1 << 20)).toFixed(0)} MB`
 }
 
-/** A track waiting in the transfer queue. */
-export type QTrack = main.QueueItem & { state?: 'done' | 'error'; stateMsg?: string }
+export type Crop = { x: number; y: number; side: number }
 
-/** An album in the transfer queue: shared name, artist and cover; tracks in transfer order. */
-export type QAlbum = {
-  gid: string
-  key: string // grouping key, used to merge later drops into the same album
-  name: string
-  artist: string
-  artistWidth: number
-  coverKey: string // explicit album cover ("album:<gid>"), "" = use the first track's own cover
-  coverUrl: string
-  tracks: QTrack[]
-  /** set when the tracks go into an album already on the player (name, artist and cover come from it) */
-  target?: Target
+/** A song waiting in the transfer queue. coverKey/coverUrl replace the cover found in the file. */
+export type QTrack = main.QueueItem & {
+  state?: 'done' | 'error'; stateMsg?: string
+  coverKey?: string; coverUrl?: string
   /** the last crop made in the cover editor (pixels of the original picture) */
   crop?: Crop
 }
 
-/** An album on the player, identified by one of its tracks (its name may still change in the app). */
-export type Target = { id: number; album: string; artist: string }
-export type Crop = { x: number; y: number; side: number }
-
-/** Adds probed items to the queue album that goes into target (created if needed). */
-export function addToTarget(existing: QAlbum[], items: main.QueueItem[], target: Target): QAlbum[] {
-  const out = existing.map(a => ({ ...a, tracks: [...a.tracks] }))
-  let al = out.find(a => a.target?.id === target.id)
-  if (!al) {
-    al = {
-      gid: newGid(), key: `dev|${target.id}`, name: target.album, artist: target.artist, artistWidth: 0,
-      coverKey: '', coverUrl: '', tracks: [], target,
-    }
-    out.push(al)
-  }
-  al.tracks.push(...items)
-  return out
+/** The cover a queued song gets: its own replacement, else the one found in the file. */
+export function trackCover(t: QTrack): { key: string; url: string } {
+  if (t.coverKey) return { key: t.coverKey, url: t.coverUrl ?? '' }
+  return t.cover ? { key: t.id, url: t.cover } : { key: '', url: '' }
 }
 
-export function albumCover(a: QAlbum): { key: string; url: string } {
-  if (a.coverKey) return { key: a.coverKey, url: a.coverUrl }
-  const t = a.tracks.find(t => t.cover)
-  return t ? { key: t.id, url: t.cover } : { key: '', url: '' }
+/**
+ * Queued songs grouped by where they go: a new playlist (dest "new", named name), a playlist on
+ * the player (dest "pl", its uid), or no playlist (dest "none"; there is at most one such group).
+ */
+export type QGroup = {
+  gid: string
+  key: string // used to merge later drops into the same group
+  dest: 'new' | 'pl' | 'none'
+  name: string
+  uid: number
+  tracks: QTrack[]
 }
 
 export function modeLabel(t: main.QueueItem) {
@@ -78,29 +71,105 @@ export function modeLabel(t: main.QueueItem) {
 let gidSeq = 0
 export const newGid = () => `g${++gidSeq}`
 
-/** Groups probed files into queue albums (merging into existing ones with the same key). */
-export function groupIntoAlbums(existing: QAlbum[], items: main.QueueItem[]): QAlbum[] {
-  const out = existing.map(a => ({ ...a, tracks: [...a.tracks] }))
+function noneGroup(out: QGroup[]): QGroup {
+  let g = out.find(x => x.dest === 'none')
+  if (!g) {
+    g = { gid: newGid(), key: 'none', dest: 'none', name: '', uid: 0, tracks: [] }
+    out.push(g)
+  }
+  return g
+}
+
+/**
+ * Adds probed files to the queue: a dropped folder / zip / named download becomes a new playlist,
+ * single songs go to "no playlist".
+ */
+export function groupIntoGroups(existing: QGroup[], items: main.QueueItem[]): QGroup[] {
+  const out = existing.map(g => ({ ...g, tracks: [...g.tracks] }))
   const touched = new Set<string>()
   for (const it of items) {
-    const key = it.album ? `${it.dir}|${it.album}` : it.fromFolder ? `${it.dir}|` : `single|${it.id}`
-    let al = out.find(a => a.key === key)
-    if (!al) {
-      al = {
-        gid: newGid(), key, name: it.album || (it.fromFolder ? it.folder : it.title),
-        artist: it.artist || '', artistWidth: it.artist ? it.artistWidth : 0, coverKey: '', coverUrl: '', tracks: [],
+    let g: QGroup
+    if (it.group) {
+      const key = `${it.dir}|${it.group}`
+      let f = out.find(x => x.key === key)
+      if (!f) {
+        f = { gid: newGid(), key, dest: 'new', name: it.group.slice(0, NAME_MAX), uid: 0, tracks: [] }
+        out.push(f)
       }
-      out.push(al)
+      g = f
+      touched.add(g.gid)
+    } else {
+      g = noneGroup(out)
     }
-    al.tracks.push(it)
-    touched.add(al.gid)
+    g.tracks.push(it)
   }
-  for (const a of out) {
-    if (!touched.has(a.gid)) continue
-    a.tracks.sort((x, y) => {
+  for (const g of out) {
+    if (!touched.has(g.gid)) continue
+    g.tracks.sort((x, y) => {
       const nx = x.trackNo || 1e9, ny = y.trackNo || 1e9
       return nx !== ny ? nx - ny : x.fileName.localeCompare(y.fileName, 'ja')
     })
   }
   return out
+}
+
+/** Adds probed items to the group that goes into the playlist uid on the player (created if needed). */
+export function addToPlaylistGroup(existing: QGroup[], items: main.QueueItem[], uid: number, name: string): QGroup[] {
+  const out = existing.map(g => ({ ...g, tracks: [...g.tracks] }))
+  let g = out.find(x => x.dest === 'pl' && x.uid === uid)
+  if (!g) {
+    g = { gid: newGid(), key: `pl|${uid}`, dest: 'pl', name, uid, tracks: [] }
+    out.push(g)
+  }
+  g.tracks.push(...items)
+  return out
+}
+
+/**
+ * Moves queued song `id` to group `toGid` before index `toIndex` (end when -1); empty groups disappear.
+ * toGid may also be "__new__" (a new playlist), "__none__" (no playlist) or "pl:<uid>" (that playlist).
+ */
+export function moveQTrack(groups: QGroup[], id: string, toGid: string, toIndex: number, plName = ''): QGroup[] {
+  let moving: QTrack | undefined
+  let fromGid = ''
+  let fromIndex = -1
+  let out = groups.map(g => {
+    const i = g.tracks.findIndex(t => t.id === id)
+    if (i < 0) return g
+    moving = g.tracks[i]
+    fromGid = g.gid
+    fromIndex = i
+    return { ...g, tracks: g.tracks.filter(t => t.id !== id) }
+  })
+  if (!moving) return groups
+  if (toGid === '__new__') {
+    out.push({ gid: newGid(), key: `manual|${moving.id}`, dest: 'new', name: '新しいプレイリスト', uid: 0, tracks: [moving] })
+    return out.filter(g => g.tracks.length > 0)
+  }
+  if (toGid === '__none__') {
+    toGid = noneGroup(out).gid
+  } else if (toGid.startsWith('pl:')) {
+    const uid = Number(toGid.slice(3))
+    out = addToPlaylistGroup(out, [], uid, plName)
+    toGid = out.find(g => g.dest === 'pl' && g.uid === uid)!.gid
+  }
+  const dst = out.find(g => g.gid === toGid)
+  if (!dst) return groups
+  let idx = toIndex < 0 ? dst.tracks.length : toIndex
+  if (fromGid === toGid && fromIndex < idx) idx-- // the song was removed above its target
+  dst.tracks = [...dst.tracks.slice(0, idx), moving, ...dst.tracks.slice(idx)]
+  return out.filter(g => g.tracks.length > 0)
+}
+
+/** Changes where a whole group goes; merges it into another group going to the same place. */
+export function setGroupDest(groups: QGroup[], gid: string, dest: QGroup['dest'], uid = 0, name = ''): QGroup[] {
+  const g = groups.find(x => x.gid === gid)
+  if (!g) return groups
+  const same = groups.find(x => x.gid !== gid && x.dest === dest && (dest === 'none' || (dest === 'pl' && x.uid === uid)))
+  if (same && dest !== 'new') {
+    return groups.filter(x => x.gid !== gid).map(x => (x.gid === same.gid ? { ...x, tracks: [...x.tracks, ...g.tracks] } : x))
+  }
+  return groups.map(x => (x.gid === gid
+    ? { ...x, dest, uid: dest === 'pl' ? uid : 0, name: dest === 'pl' ? name : dest === 'new' ? (x.name || '新しいプレイリスト') : x.name }
+    : x))
 }

@@ -24,6 +24,7 @@ export namespace core {
 	}
 	export class PlaylistInfo {
 	    index: number;
+	    uid: number;
 	    name: string;
 	    tracks: number[];
 	    lengthMs: number;
@@ -35,6 +36,7 @@ export namespace core {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.index = source["index"];
+	        this.uid = source["uid"];
 	        this.name = source["name"];
 	        this.tracks = source["tracks"];
 	        this.lengthMs = source["lengthMs"];
@@ -90,59 +92,6 @@ export namespace core {
 }
 
 export namespace main {
-	
-	export class AlbumTrackEdit {
-	    id: number;
-	    title: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new AlbumTrackEdit(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.title = source["title"];
-	    }
-	}
-	export class AlbumEditRequest {
-	    tracks: AlbumTrackEdit[];
-	    album: string;
-	    artist: string;
-	    coverKey: string;
-	    clearCover: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new AlbumEditRequest(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.tracks = this.convertValues(source["tracks"], AlbumTrackEdit);
-	        this.album = source["album"];
-	        this.artist = source["artist"];
-	        this.coverKey = source["coverKey"];
-	        this.clearCover = source["clearCover"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 	
 	export class CoverImage {
 	    url: string;
@@ -224,6 +173,7 @@ export namespace main {
 	    genError: string;
 	    needsGen: boolean;
 	    changes: string[];
+	    grouped: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new LibraryView(source);
@@ -240,6 +190,7 @@ export namespace main {
 	        this.genError = source["genError"];
 	        this.needsGen = source["needsGen"];
 	        this.changes = source["changes"];
+	        this.grouped = source["grouped"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -298,6 +249,7 @@ export namespace main {
 	    trackNo: number;
 	    artistWidth: number;
 	    estBytes: number;
+	    group: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new QueueItem(source);
@@ -326,6 +278,7 @@ export namespace main {
 	        this.trackNo = source["trackNo"];
 	        this.artistWidth = source["artistWidth"];
 	        this.estBytes = source["estBytes"];
+	        this.group = source["group"];
 	    }
 	}
 	export class ReleaseMatch {
@@ -396,15 +349,36 @@ export namespace main {
 	        this.thumb = source["thumb"];
 	    }
 	}
+	export class SongEditRequest {
+	    id: number;
+	    title: string;
+	    artist: string;
+	    coverKey: string;
+	    clearCover: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SongEditRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.artist = source["artist"];
+	        this.coverKey = source["coverKey"];
+	        this.clearCover = source["clearCover"];
+	    }
+	}
 	export class TransferItem {
 	    id: string;
 	    coverKey: string;
-	    trackNo: number;
 	    path: string;
 	    title: string;
 	    artist: string;
-	    album: string;
 	    genre: string;
+	    group: string;
+	    playlistUid: number;
+	    playlistName: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new TransferItem(source);
@@ -414,12 +388,13 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.coverKey = source["coverKey"];
-	        this.trackNo = source["trackNo"];
 	        this.path = source["path"];
 	        this.title = source["title"];
 	        this.artist = source["artist"];
-	        this.album = source["album"];
 	        this.genre = source["genre"];
+	        this.group = source["group"];
+	        this.playlistUid = source["playlistUid"];
+	        this.playlistName = source["playlistName"];
 	    }
 	}
 	export class YtDlpStatus {

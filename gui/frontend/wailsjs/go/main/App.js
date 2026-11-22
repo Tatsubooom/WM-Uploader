@@ -54,8 +54,8 @@ export function Download(arg1) {
   return window['go']['main']['App']['Download'](arg1);
 }
 
-export function EditAlbum(arg1, arg2) {
-  return window['go']['main']['App']['EditAlbum'](arg1, arg2);
+export function EditSong(arg1, arg2) {
+  return window['go']['main']['App']['EditSong'](arg1, arg2);
 }
 
 export function GenChoices() {
@@ -74,12 +74,12 @@ export function MatchRelease(arg1, arg2) {
   return window['go']['main']['App']['MatchRelease'](arg1, arg2);
 }
 
-export function MovePlaylist(arg1, arg2, arg3) {
-  return window['go']['main']['App']['MovePlaylist'](arg1, arg2, arg3);
+export function MoveBetweenPlaylists(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['MoveBetweenPlaylists'](arg1, arg2, arg3, arg4, arg5);
 }
 
-export function MoveTracks(arg1, arg2, arg3) {
-  return window['go']['main']['App']['MoveTracks'](arg1, arg2, arg3);
+export function MovePlaylist(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MovePlaylist'](arg1, arg2, arg3);
 }
 
 export function OpenDownloadFolder() {
@@ -114,10 +114,6 @@ export function SearchReleases(arg1, arg2, arg3) {
   return window['go']['main']['App']['SearchReleases'](arg1, arg2, arg3);
 }
 
-export function SetAlbumCover(arg1, arg2, arg3) {
-  return window['go']['main']['App']['SetAlbumCover'](arg1, arg2, arg3);
-}
-
 export function SetCookiesBrowser(arg1) {
   return window['go']['main']['App']['SetCookiesBrowser'](arg1);
 }
@@ -138,8 +134,20 @@ export function SetPlaylistTracks(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetPlaylistTracks'](arg1, arg2, arg3);
 }
 
+export function SetSongCover(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetSongCover'](arg1, arg2, arg3);
+}
+
+export function SplitAlbums(arg1) {
+  return window['go']['main']['App']['SplitAlbums'](arg1);
+}
+
 export function TrackCover(arg1, arg2) {
   return window['go']['main']['App']['TrackCover'](arg1, arg2);
+}
+
+export function TrackCovers(arg1, arg2) {
+  return window['go']['main']['App']['TrackCovers'](arg1, arg2);
 }
 
 export function Transfer(arg1, arg2) {

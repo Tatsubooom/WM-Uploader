@@ -103,9 +103,20 @@ func TestCropAndFit(t *testing.T) {
 	if r, _, b, _ := got.At(25, 25).RGBA(); b>>8 < 150 || r>>8 > 60 {
 		t.Errorf("centre not blue: r=%d b=%d", r>>8, b>>8)
 	}
-	// a square sticking out of the picture is moved inside and shrunk
-	if _, err := Crop(src, 190, -5, 500, 50, 90); err != nil {
+	// zoomed out: the whole 200x100 picture in a 200x200 square, black above and below
+	whole, err := Crop(src, 0, -50, 200, 50, 90)
+	if err != nil {
 		t.Fatal(err)
+	}
+	wi, _, _ := image.Decode(bytes.NewReader(whole))
+	if r, g, b, _ := wi.At(25, 3).RGBA(); r>>8 > 30 || g>>8 > 30 || b>>8 > 30 {
+		t.Errorf("top band not black: %d %d %d", r>>8, g>>8, b>>8)
+	}
+	if r, _, _, _ := wi.At(10, 25).RGBA(); r>>8 < 150 {
+		t.Errorf("left middle not red: %d", r>>8)
+	}
+	if _, _, b, _ := wi.At(40, 25).RGBA(); b>>8 < 150 {
+		t.Errorf("right middle not blue: %d", b>>8)
 	}
 	fit, w, h, err := Fit(src, 100, 90)
 	if err != nil || w != 200 || h != 100 {

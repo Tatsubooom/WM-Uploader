@@ -16,6 +16,7 @@ type Props = {
 
 const VIEW = 320 // size of the square viewport in CSS pixels
 const MAX_ZOOM = 8
+const MIN_ZOOM = 0.1 // zoomed out: the picture is shown whole on black
 
 /** Choose the square part of a picture (zoom and position) that becomes the cover. */
 export default function CoverEditor({ srcKey, dstKey, initial, onDone, onClose, onError }: Props) {
@@ -31,7 +32,7 @@ export default function CoverEditor({ srcKey, dstKey, initial, onDone, onClose, 
     CoverSource(srcKey).then(im => {
       setImg(im)
       const full = Math.min(im.width, im.height)
-      const s = initial && initial.side <= full ? initial.side : full
+      const s = initial && initial.side <= full / MIN_ZOOM ? initial.side : full
       setSide(s)
       setCx(initial ? initial.x + s / 2 : im.width / 2)
       setCy(initial ? initial.y + s / 2 : im.height / 2)
@@ -42,10 +43,11 @@ export default function CoverEditor({ srcKey, dstKey, initial, onDone, onClose, 
 
   const full = Math.min(img.width, img.height)
   const minSide = Math.max(16, full / MAX_ZOOM)
-  // keep the square inside the picture
-  const clampC = (c: number, s: number, len: number) => Math.min(Math.max(c, s / 2), len - s / 2)
+  // a square smaller than the picture stays inside it; a larger one keeps the picture inside
+  const clampC = (c: number, s: number, len: number) =>
+    s <= len ? Math.min(Math.max(c, s / 2), len - s / 2) : Math.min(Math.max(c, len - s / 2), s / 2)
   const setView = (s: number, x: number, y: number) => {
-    const ns = Math.min(Math.max(s, minSide), full)
+    const ns = Math.min(Math.max(s, minSide), full / MIN_ZOOM)
     setSide(ns)
     setCx(clampC(x, ns, img.width))
     setCy(clampC(y, ns, img.height))
@@ -68,7 +70,7 @@ export default function CoverEditor({ srcKey, dstKey, initial, onDone, onClose, 
     <div className="modal-bg" onClick={e => { e.stopPropagation(); if (!saving) onClose() }}>
       <div className="modal crop" onClick={e => e.stopPropagation()}>
         <h3>ジャケットを調整</h3>
-        <p className="muted small">ドラッグで位置を、スライダーかホイールで拡大率を変えます。枠の中がジャケットになります。</p>
+        <p className="muted small">ドラッグで位置を、スライダーかホイールで拡大率を変えます。枠の中がジャケットになります。1 倍より小さくすると画像全体が入り、余白は黒になります。</p>
         <div className="crop-view" style={{ width: VIEW, height: VIEW }}
           onPointerDown={e => {
             (e.target as HTMLElement).setPointerCapture(e.pointerId)
@@ -88,9 +90,11 @@ export default function CoverEditor({ srcKey, dstKey, initial, onDone, onClose, 
         </div>
         <div className="crop-controls">
           <span className="muted small">拡大</span>
-          <input type="range" min={1} max={MAX_ZOOM} step={0.01} value={zoom}
-            onChange={e => setView(full / Number(e.target.value), cx, cy)} />
-          <span className="muted small count">{zoom.toFixed(1)}×</span>
+          <input type="range" min={Math.log(MIN_ZOOM)} max={Math.log(MAX_ZOOM)} step={0.01} value={Math.log(zoom)}
+            onChange={e => setView(full / Math.exp(Number(e.target.value)), cx, cy)} />
+          <span className="muted small count">{zoom < 1 ? zoom.toFixed(2) : zoom.toFixed(1)}×</span>
+          <button className="link" title="画像全体が入る大きさ（余白は黒）"
+            onClick={() => setView(Math.max(img.width, img.height), img.width / 2, img.height / 2)}>全体</button>
           <button className="link" onClick={() => setView(full, img.width / 2, img.height / 2)}>元に戻す</button>
         </div>
         <div className="modal-actions">

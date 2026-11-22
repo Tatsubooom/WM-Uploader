@@ -78,6 +78,7 @@ func (a *App) SetCoverFromRelease(itemID, releaseID, groupID string) (string, er
 	}
 	a.mu.Lock()
 	a.covers[itemID] = b
+	delete(a.origs, itemID)
 	a.mu.Unlock()
 	return pv, nil
 }

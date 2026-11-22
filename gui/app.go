@@ -31,6 +31,11 @@ type App struct {
 
 	mu     sync.Mutex
 	covers map[string][]byte // queue item ID -> cover picture (original bytes)
+	// origs holds the uncropped picture a cover was made from (a video thumbnail before it was
+	// made square, or the picture before CropCover), so the crop can be changed again.
+	origs map[string][]byte
+	// sess is the opened player with the edits not yet written (see session.go).
+	sess   *session
 	busy   atomic.Bool
 	nextID atomic.Int64
 	dl     downloader
@@ -40,7 +45,7 @@ type App struct {
 
 func NewApp() *App {
 	p, _ := core.ProfileFor(7)
-	return &App{covers: map[string][]byte{}, prof: p}
+	return &App{covers: map[string][]byte{}, origs: map[string][]byte{}, prof: p}
 }
 
 func (a *App) profile() core.Profile {
@@ -90,6 +95,8 @@ type LibraryView struct {
 	// generation); NeedsGen means the user can fix it by choosing the generation.
 	GenError string `json:"genError"`
 	NeedsGen bool   `json:"needsGen"`
+	// Changes lists the edits made in the app that are not written to the player yet.
+	Changes []string `json:"changes"`
 }
 
 // GenChoice is a generation the user can pick for an unidentified player.
@@ -121,27 +128,36 @@ func (a *App) SetGeneration(drive string, gen int) error {
 	if err != nil {
 		return err
 	}
+	a.mu.Lock()
+	a.sess = nil // read the player again with the new generation
+	a.mu.Unlock()
 	return d.SaveGeneration(gen)
 }
 
-// GetLibrary identifies the player and lists its tracks. A player that cannot be used yet
-// (unknown generation) is returned with GenError set instead of failing.
+// GetLibrary identifies the player and lists its tracks as edited in the app (edits not yet
+// written included). A player that cannot be used yet (unknown generation) is returned with
+// GenError set instead of failing.
 func (a *App) GetLibrary(drive string) (*LibraryView, error) {
 	d, err := device.Open(drive)
 	if err != nil {
 		return nil, err
 	}
-	id := core.Identify(d)
-	v := &LibraryView{Device: deviceInfo(d), Identity: id, Tracks: []core.TrackInfo{}, Playlists: []core.PlaylistInfo{}}
-	lib, err := core.OpenAs(d, id)
-	if err != nil {
-		v.GenError = err.Error()
-		v.NeedsGen = errors.Is(err, core.ErrUnknownGeneration) || id.Source == "user"
-		return v, nil
-	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, err := a.openSession(drive, false)
+	if err != nil {
+		id := core.Identify(d)
+		v := &LibraryView{Device: deviceInfo(d), Identity: id, Tracks: []core.TrackInfo{}, Playlists: []core.PlaylistInfo{}, Changes: []string{}}
+		if _, err2 := core.ProfileFor(id.Gen); err2 != nil {
+			v.GenError = err2.Error()
+			v.NeedsGen = errors.Is(err2, core.ErrUnknownGeneration) || id.Source == "user"
+			return v, nil
+		}
+		return nil, err
+	}
+	lib := s.lib
+	v := &LibraryView{Device: deviceInfo(d), Identity: lib.Identity, Changes: append([]string{}, s.changes...)}
 	a.prof = lib.Profile
-	a.mu.Unlock()
 	v.Profile = lib.Profile
 	v.Tracks, v.Playlists = lib.Tracks(), lib.Playlists()
 	if v.Tracks == nil {
@@ -173,21 +189,23 @@ func dataURL(jpg []byte) string {
 	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpg)
 }
 
-// TrackCover returns the cover embedded in a track as a data URL ("" if none).
+// TrackCover returns the cover of a track (as edited in the app) as a data URL ("" if none).
 func (a *App) TrackCover(drive string, id int) (string, error) {
-	d, err := device.Open(drive)
-	if err != nil {
-		return "", err
-	}
-	lib, err := core.Open(d)
-	if err != nil {
-		return "", err
-	}
-	b, err := lib.TrackCover(id)
+	b, err := a.trackCover(drive, id)
 	if err != nil || b == nil {
 		return "", err
 	}
 	return dataURL(b), nil
+}
+
+func (a *App) trackCover(drive string, id int) ([]byte, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, err := a.openSession(drive, false)
+	if err != nil {
+		return nil, err
+	}
+	return s.lib.TrackCover(id)
 }
 
 // ---- queue ----
@@ -322,6 +340,9 @@ func (a *App) probeOne(p string, fromFolder bool) QueueItem {
 	if c := core.FindCover(a.ctx, p, in); c != nil {
 		a.mu.Lock()
 		a.covers[it.ID] = c
+		if o := source.OriginalThumbnail(p); o != nil {
+			a.origs[it.ID] = o
+		}
 		a.mu.Unlock()
 		it.Cover = preview(c)
 	}
@@ -352,6 +373,7 @@ func (a *App) SetCoverFromFile(itemID, path string) (string, error) {
 	}
 	a.mu.Lock()
 	a.covers[itemID] = b
+	delete(a.origs, itemID)
 	a.mu.Unlock()
 	return pv, nil
 }
@@ -360,6 +382,7 @@ func (a *App) SetCoverFromFile(itemID, path string) (string, error) {
 func (a *App) ClearCover(itemID string) {
 	a.mu.Lock()
 	delete(a.covers, itemID)
+	delete(a.origs, itemID)
 	a.mu.Unlock()
 }
 
@@ -374,11 +397,11 @@ func (a *App) CheckArtist(name string) string {
 // ArtistWidth returns the display width used for the 12-column limit.
 func (a *App) ArtistWidth(name string) int { return core.DisplayWidth(strings.TrimSpace(name)) }
 
-// ---- transfer / delete ----
+// ---- transfer (writes the queue and the collected edits) ----
 
 type TransferItem struct {
 	ID       string `json:"id"`
-	CoverKey string `json:"coverKey"` // key of the cover to use ("" = none)
+	CoverKey string `json:"coverKey"` // key of the cover to use ("" = none, "dev:<track ID>" = that track's cover)
 	TrackNo  int    `json:"trackNo"`
 	Path     string `json:"path"`
 	Title    string `json:"title"`
@@ -391,26 +414,31 @@ type Progress struct {
 	ItemID  string `json:"itemId"`
 	Index   int    `json:"index"`
 	Total   int    `json:"total"`
-	Status  string `json:"status"` // "done", "error", "commit", "backup"
+	Status  string `json:"status"` // "done", "error", "commit", "backup", "apply"
 	Message string `json:"message"`
 	TrackID int    `json:"trackId"`
 }
 
 func (a *App) emit(p Progress) { runtime.EventsEmit(a.ctx, "transfer:progress", p) }
 
-// Transfer sends the items to the device. Progress is reported with "transfer:progress" events.
+// Transfer writes everything to the player in one go, after one backup: first the edits collected
+// in the app (tags, moves, covers, playlists, removals), then the queued items. Progress is
+// reported with "transfer:progress" events.
 func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	if !a.busy.CompareAndSwap(false, true) {
 		return "", errors.New("別の処理を実行中です")
 	}
 	defer a.busy.Store(false)
-	d, err := device.Open(drive)
+	a.mu.Lock()
+	s, err := a.openSession(drive, false)
+	a.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	lib, err := core.Open(d)
-	if err != nil {
-		return "", err
+	lib := s.lib
+	changes := len(s.changes)
+	if len(items) == 0 && changes == 0 {
+		return "", errors.New("書き込む変更がありません")
 	}
 	for _, it := range items {
 		if _, err := lib.NormalizeArtist(it.Artist); err != nil {
@@ -430,15 +458,41 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := device.Backup(d, root); err != nil {
+	if _, err := device.Backup(lib.Dev, root); err != nil {
 		return "", err
 	}
+	// from here on the session is spent: the player is read again afterwards
+	defer func() {
+		a.mu.Lock()
+		if a.sess == s {
+			a.sess = nil
+		}
+		a.mu.Unlock()
+	}()
+	if changes > 0 {
+		a.emit(Progress{Status: "apply", Total: len(items), Message: fmt.Sprintf("変更を書き込み中（%d 件）…", changes)})
+	}
+	removed, err := lib.ApplyStaged()
+	if err != nil {
+		return "", fmt.Errorf("変更の書き込みに失敗しました（書き込む前の状態はバックアップから戻せます）: %w", err)
+	}
+	devCovers := map[string][]byte{}
 	var add []core.AddItem
 	for _, it := range items {
 		t, al, g := it.Title, it.Album, it.Genre
-		a.mu.Lock()
-		cover := a.covers[it.CoverKey]
-		a.mu.Unlock()
+		var cover []byte
+		if id, ok := strings.CutPrefix(it.CoverKey, "dev:"); ok {
+			if c, seen := devCovers[id]; seen {
+				cover = c
+			} else if n, err := strconv.Atoi(id); err == nil {
+				cover, _ = lib.TrackCover(n)
+				devCovers[id] = cover
+			}
+		} else {
+			a.mu.Lock()
+			cover = a.covers[it.CoverKey]
+			a.mu.Unlock()
+		}
 		no := it.TrackNo
 		add = append(add, core.AddItem{Src: it.Path, Artist: it.Artist, Title: &t, Album: &al, Genre: &g, Cover: cover, TrackNo: &no})
 	}
@@ -455,39 +509,35 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 			ok++
 		}
 	}
-	if ok == 0 {
+	if len(items) > 0 && ok == 0 && changes == 0 {
 		return "", errors.New("転送できた曲がありません")
 	}
 	a.emit(Progress{Status: "commit", Total: len(items), Message: "データベースを書き込み中…"})
 	if err := lib.Commit(); err != nil {
 		lib.RollbackOMA(results)
-		return "", fmt.Errorf("データベースの書き込みに失敗しました（追加した曲は取り消しました）: %w", err)
+		return "", fmt.Errorf("データベースの書き込みに失敗しました（追加した曲は取り消しました。書き込む前の状態はバックアップから戻せます）: %w", err)
 	}
-	return fmt.Sprintf("%d/%d 曲を転送しました", ok, len(items)), nil
+	var msg []string
+	if len(items) > 0 {
+		msg = append(msg, fmt.Sprintf("%d/%d 曲を転送しました", ok, len(items)))
+	}
+	if changes > 0 {
+		msg = append(msg, fmt.Sprintf("%d 件の変更を書き込みました", changes))
+	}
+	if err := lib.DeleteOMA(removed); err != nil {
+		msg = append(msg, "削除した曲のファイルの一部を消せませんでした: "+err.Error())
+	}
+	return strings.Join(msg, "。"), nil
 }
 
-// RemoveTracks deletes tracks from the device.
+// ---- edits of the tracks on the player (kept in the app until Transfer) ----
+
+// RemoveTracks removes tracks from the player.
 func (a *App) RemoveTracks(drive string, ids []int) error {
-	if !a.busy.CompareAndSwap(false, true) {
-		return errors.New("別の処理を実行中です")
-	}
-	defer a.busy.Store(false)
-	d, err := device.Open(drive)
-	if err != nil {
-		return err
-	}
-	lib, err := core.Open(d)
-	if err != nil {
-		return err
-	}
-	root, err := device.BackupRoot()
-	if err != nil {
-		return err
-	}
-	if _, err := device.Backup(d, root); err != nil {
-		return err
-	}
-	return lib.Remove(ids)
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		what := countLabel(l, ids) + "を削除"
+		return what, l.Remove(ids)
+	})
 }
 
 // ArtistMaxCols is exposed so the UI can show the limit.
@@ -518,6 +568,55 @@ func (a *App) PreviewImage(path string) (string, error) {
 	return "", errors.New("画像として読み込めませんでした")
 }
 
+// CoverImage is a picture shown in the crop editor (scaled down); Width/Height are the original size.
+type CoverImage struct {
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+func (a *App) coverSource(key string) []byte {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if b := a.origs[key]; b != nil {
+		return b
+	}
+	return a.covers[key]
+}
+
+// CoverSource returns the picture the cover key can be cropped from: the uncropped original
+// (e.g. the whole video thumbnail) when known, otherwise the cover itself.
+func (a *App) CoverSource(key string) (*CoverImage, error) {
+	src := a.coverSource(key)
+	if src == nil {
+		return nil, errors.New("画像がありません")
+	}
+	b, w, h, err := artwork.Fit(src, 1200, 90)
+	if err != nil {
+		return nil, err
+	}
+	return &CoverImage{URL: dataURL(b), Width: w, Height: h}, nil
+}
+
+// CropCover cuts the square (x, y, side) (pixels of the original picture) out of the source of
+// srcKey and makes it the cover dstKey. The original is kept so the crop can be changed again.
+// Returns the preview.
+func (a *App) CropCover(srcKey, dstKey string, x, y, side int) (string, error) {
+	src := a.coverSource(srcKey)
+	if src == nil {
+		return "", errors.New("画像がありません")
+	}
+	out, err := artwork.Crop(src, x, y, side, 600, 92)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	a.covers[dstKey] = out
+	a.origs[dstKey] = src
+	a.mu.Unlock()
+	return preview(out), nil
+}
+
 // ---- album edit on the device ----
 
 type AlbumTrackEdit struct {
@@ -529,16 +628,12 @@ type AlbumEditRequest struct {
 	Tracks     []AlbumTrackEdit `json:"tracks"` // in the new order
 	Album      string           `json:"album"`
 	Artist     string           `json:"artist"`
-	CoverPath  string           `json:"coverPath"` // new cover picture ("" = keep)
+	CoverKey   string           `json:"coverKey"` // key of a new cover picture (see SetCoverFromFile; "" = keep)
 	ClearCover bool             `json:"clearCover"`
 }
 
-// EditAlbum renames an album, changes its artist, track order, titles and cover on the device.
+// EditAlbum renames an album, changes its artist, track order, titles and cover.
 func (a *App) EditAlbum(drive string, req AlbumEditRequest) error {
-	if !a.busy.CompareAndSwap(false, true) {
-		return errors.New("別の処理を実行中です")
-	}
-	defer a.busy.Store(false)
 	if msg := a.CheckArtist(req.Artist); msg != "" {
 		return errors.New(msg)
 	}
@@ -546,102 +641,92 @@ func (a *App) EditAlbum(drive string, req AlbumEditRequest) error {
 	for _, t := range req.Tracks {
 		e.Tracks = append(e.Tracks, core.AlbumTrack{ID: t.ID, Title: t.Title})
 	}
-	if req.CoverPath != "" {
-		b, err := os.ReadFile(req.CoverPath)
-		if err != nil {
-			return err
+	if req.CoverKey != "" {
+		a.mu.Lock()
+		e.Cover = a.covers[req.CoverKey]
+		a.mu.Unlock()
+		if e.Cover == nil {
+			return errors.New("ジャケットの画像が見つかりません。選び直してください")
 		}
-		e.Cover = b
 	}
-	d, err := device.Open(drive)
-	if err != nil {
-		return err
-	}
-	lib, err := core.Open(d)
-	if err != nil {
-		return err
-	}
-	root, err := device.BackupRoot()
-	if err != nil {
-		return err
-	}
-	if _, err := device.Backup(d, root); err != nil {
-		return err
-	}
-	if err := lib.EditAlbum(e); err != nil {
-		return err
-	}
-	return lib.Commit()
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		if len(e.Tracks) == 0 {
+			return "", errors.New("曲がありません")
+		}
+		what := albumLabel(l, e.Tracks[0].ID) + "を編集"
+		return what, l.EditAlbum(e)
+	})
 }
 
-func (a *App) withLibrary(drive string, f func(*core.Library) error) error {
-	if !a.busy.CompareAndSwap(false, true) {
-		return errors.New("別の処理を実行中です")
-	}
-	defer a.busy.Store(false)
-	d, err := device.Open(drive)
-	if err != nil {
-		return err
-	}
-	lib, err := core.Open(d)
-	if err != nil {
-		return err
-	}
-	root, err := device.BackupRoot()
-	if err != nil {
-		return err
-	}
-	if _, err := device.Backup(d, root); err != nil {
-		return err
-	}
-	if err := f(lib); err != nil {
-		return err
-	}
-	return lib.Commit()
-}
-
-// MoveTracks moves tracks on the device into the album of track target.
+// MoveTracks moves tracks into the album of track target.
 func (a *App) MoveTracks(drive string, ids []int, target int) error {
-	return a.withLibrary(drive, func(l *core.Library) error { return l.MoveTracks(ids, target) })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		what := countLabel(l, ids) + "を" + albumLabel(l, target) + "へ移動"
+		return what, l.MoveTracks(ids, target)
+	})
 }
 
-// SetAlbumCover sets a picture file as the cover of the album of track id on the device.
+// SetAlbumCover sets a picture file as the cover of the album of track id.
 func (a *App) SetAlbumCover(drive string, id int, path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	return a.withLibrary(drive, func(l *core.Library) error { return l.SetAlbumCover(id, b) })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		return albumLabel(l, id) + "のジャケットを変更", l.SetAlbumCover(id, b)
+	})
 }
 
 // ---- playlists (index = position in the list, 0-based) ----
 
+func plLabel(l *core.Library, i int) string {
+	if i >= 0 && i < len(l.DB.Playlists) {
+		return "プレイリスト「" + l.DB.Playlists[i].Name + "」"
+	}
+	return "プレイリスト"
+}
+
 // CreatePlaylist makes a playlist with the given tracks (may be empty).
 func (a *App) CreatePlaylist(drive, name string, ids []int) error {
-	return a.withLibrary(drive, func(l *core.Library) error { _, err := l.CreatePlaylist(name, ids); return err })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		_, err := l.CreatePlaylist(name, ids)
+		return "プレイリスト「" + strings.TrimSpace(name) + "」を作成", err
+	})
 }
 
 // RenamePlaylist renames playlist i.
 func (a *App) RenamePlaylist(drive string, i int, name string) error {
-	return a.withLibrary(drive, func(l *core.Library) error { return l.RenamePlaylist(i, name) })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		what := plLabel(l, i) + "の名前を変更"
+		return what, l.RenamePlaylist(i, name)
+	})
 }
 
 // DeletePlaylist deletes playlist i (the tracks stay).
 func (a *App) DeletePlaylist(drive string, i int) error {
-	return a.withLibrary(drive, func(l *core.Library) error { return l.DeletePlaylist(i) })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		what := plLabel(l, i) + "を削除"
+		return what, l.DeletePlaylist(i)
+	})
 }
 
 // AddToPlaylist appends tracks to playlist i.
 func (a *App) AddToPlaylist(drive string, i int, ids []int) error {
-	return a.withLibrary(drive, func(l *core.Library) error { return l.AddToPlaylist(i, ids) })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		return plLabel(l, i) + "に" + countLabel(l, ids) + "を追加", l.AddToPlaylist(i, ids)
+	})
 }
 
 // SetPlaylistTracks replaces the tracks of playlist i (used for reordering and removing).
 func (a *App) SetPlaylistTracks(drive string, i int, ids []int) error {
-	return a.withLibrary(drive, func(l *core.Library) error { return l.SetPlaylistTracks(i, ids) })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		return plLabel(l, i) + "の曲を変更", l.SetPlaylistTracks(i, ids)
+	})
 }
 
 // MovePlaylist moves playlist i to position to.
 func (a *App) MovePlaylist(drive string, i, to int) error {
-	return a.withLibrary(drive, func(l *core.Library) error { return l.MovePlaylist(i, to) })
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		return plLabel(l, i) + "を並べ替え", l.MovePlaylist(i, to)
+	})
 }

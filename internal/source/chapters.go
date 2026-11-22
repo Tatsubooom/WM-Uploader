@@ -56,6 +56,9 @@ func SplitChapters(ctx context.Context, d *Download) ([]Part, error) {
 		if b, err := os.ReadFile(d.Thumbnail); err == nil {
 			os.WriteFile(filepath.Join(dir, "cover.jpg"), b, 0o644)
 		}
+		if b, err := os.ReadFile(origPath(d.Thumbnail)); err == nil {
+			os.WriteFile(filepath.Join(dir, "cover.orig.jpg"), b, 0o644)
+		}
 	}
 	ext := filepath.Ext(d.Audio)
 	var parts []Part

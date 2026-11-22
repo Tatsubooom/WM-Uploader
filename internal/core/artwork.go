@@ -61,11 +61,20 @@ func (l *Library) SetTrackCover(id int, src []byte) error {
 			return err
 		}
 	}
+	if l.stage != nil {
+		l.stage.covers[id] = jpg
+		return nil
+	}
 	return l.rewriteTag(id, func(fs []oma.Frame) []oma.Frame { return oma.WithCover(fs, jpg) })
 }
 
 // TrackCover returns the embedded cover JPEG of a track, or nil.
 func (l *Library) TrackCover(id int) ([]byte, error) {
+	if l.stage != nil {
+		if jpg, ok := l.stage.covers[id]; ok {
+			return jpg, nil
+		}
+	}
 	f, err := readOMAHeader(filepath.Join(l.Dev.OMG(), omg.OMAPath(id)))
 	if err != nil {
 		return nil, err
@@ -117,6 +126,22 @@ func (l *Library) SetAlbumThumbs(id int, src []byte) error {
 	if !ok {
 		return fmt.Errorf("曲ID %d はありません", id)
 	}
+	if l.DB.AlbumPics == nil {
+		l.DB.AlbumPics = map[string]omg.GroupPics{}
+	}
+	if l.stage != nil {
+		if _, err := artwork.Prepare(src, 8, jpegQuality); err != nil {
+			return err // not a picture: fail now, not when the change is written
+		}
+		for other := range l.stage.thumbs {
+			if ot := l.DB.Tracks[other]; ot == nil || ot.AlbumKey() == t.AlbumKey() {
+				delete(l.stage.thumbs, other)
+			}
+		}
+		l.stage.thumbs[id] = src
+		l.DB.AlbumPics[t.AlbumKey()] = omg.GroupPics{PICP: pendingPic}
+		return nil
+	}
 	n := l.freeThumbNumber(id)
 	var vals []string
 	for _, ts := range thumbSizes {
@@ -129,9 +154,6 @@ func (l *Library) SetAlbumThumbs(id int, src []byte) error {
 			return err
 		}
 		vals = append(vals, fmt.Sprintf("%03d%03d;%s", ts.size, ts.size, rel))
-	}
-	if l.DB.AlbumPics == nil {
-		l.DB.AlbumPics = map[string]omg.GroupPics{}
 	}
 	l.DB.AlbumPics[t.AlbumKey()] = omg.GroupPics{PICP: vals[0], PIC0: vals[1] + "|" + vals[2]}
 	return nil

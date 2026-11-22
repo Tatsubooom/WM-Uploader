@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ArtistWidth, EditAlbum, PickImage, PreviewImage, RemoveTracks } from '../wailsjs/go/main/App'
+import { ArtistWidth, ClearCover, EditAlbum, PickImage, RemoveTracks, SetCoverFromFile } from '../wailsjs/go/main/App'
 import { core, main } from '../wailsjs/go/models'
-import { TRACK_MIME, artistLimitText, artistOver, fmtMs, limits } from './util'
+import CoverEditor from './CoverEditor'
+import { Crop, TRACK_MIME, artistLimitText, artistOver, fmtMs, limits } from './util'
 
 export type DeviceAlbum = { artist: string; album: string; tracks: core.TrackInfo[]; cover: string }
 
@@ -20,7 +21,11 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
   const [width, setWidth] = useState(0)
   const [tracks, setTracks] = useState(album.tracks.map(t => ({ id: t.id, title: t.title, lengthMs: t.lengthMs })))
   const [cover, setCover] = useState(album.cover)
-  const [coverPath, setCoverPath] = useState('')
+  // a new picture is kept in the app under this key (it can be cropped before saving)
+  const coverKey = `edit:${album.tracks[0].id}`
+  const [newCover, setNewCover] = useState(false)
+  const [crop, setCrop] = useState<Crop | undefined>()
+  const [cropping, setCropping] = useState(false)
   const [clearCover, setClearCover] = useState(false)
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -30,8 +35,9 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
 
   const useImage = async (path: string) => {
     try {
-      setCover(await PreviewImage(path))
-      setCoverPath(path)
+      setCover(await SetCoverFromFile(coverKey, path))
+      setNewCover(true)
+      setCrop(undefined)
       setClearCover(false)
     } catch (e) {
       onError(String(e))
@@ -39,7 +45,7 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
   }
   useEffect(() => {
     registerCoverDrop(useImage)
-    return () => registerCoverDrop(null)
+    return () => { registerCoverDrop(null); ClearCover(coverKey) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const move = (from: number, to: number) => setTracks(ts => {
@@ -54,9 +60,10 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
     setSaving(true)
     try {
       await EditAlbum(drive, main.AlbumEditRequest.createFrom({
-        tracks: tracks.map(t => ({ id: t.id, title: t.title })), album: name, artist, coverPath, clearCover,
+        tracks: tracks.map(t => ({ id: t.id, title: t.title })), album: name, artist,
+        coverKey: newCover && !clearCover ? coverKey : '', clearCover,
       }))
-      onClose(true, `「${name || 'Unknown Album'}」を更新しました`)
+      onClose(true, `「${name || 'Unknown Album'}」の変更を反映待ちにしました`)
     } catch (e) {
       onError(String(e))
       setSaving(false)
@@ -67,7 +74,7 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
     setSaving(true)
     try {
       await RemoveTracks(drive, tracks.map(t => t.id))
-      onClose(true, `「${album.album || 'Unknown Album'}」（${tracks.length} 曲）を削除しました`)
+      onClose(true, `「${album.album || 'Unknown Album'}」（${tracks.length} 曲）を削除待ちにしました`)
     } catch (e) {
       onError(String(e))
       setSaving(false)
@@ -84,8 +91,11 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
               onClick={async () => { const p = await PickImage(); if (p) useImage(p) }}>
               {cover && !clearCover ? <img src={cover} alt="" /> : <span>ジャケット<br />なし</span>}
             </button>
+            {newCover && !clearCover && (
+              <button className="link" disabled={saving} onClick={() => setCropping(true)}>画像を調整</button>
+            )}
             {(cover && !clearCover) && (
-              <button className="link" disabled={saving} onClick={() => { setClearCover(true); setCoverPath('') }}>画像を外す</button>
+              <button className="link" disabled={saving} onClick={() => { setClearCover(true); setNewCover(false) }}>画像を外す</button>
             )}
           </div> : <div className="editor-cover muted small">この機種は<br />ジャケットを<br />表示できません</div>}
           <div className="editor-fields">
@@ -126,7 +136,7 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
         <div className="modal-actions">
           {confirmDelete ? (
             <>
-              <span className="err">このアルバムの {tracks.length} 曲を Walkman から削除します。</span>
+              <span className="err">このアルバムの {tracks.length} 曲を削除します（「Walkman に転送」で反映）。</span>
               <div className="spacer" />
               <button className="ghost" disabled={saving} onClick={() => setConfirmDelete(false)}>やめる</button>
               <button className="danger" disabled={saving} onClick={remove}>削除する</button>
@@ -140,7 +150,12 @@ export default function AlbumEditor({ drive, album, onClose, onError, registerCo
             </>
           )}
         </div>
+        <div className="muted small">保存しても、すぐには Walkman に書き込みません。「Walkman に転送」を押したときに、ほかの変更とまとめて書き込みます。</div>
       </div>
+      {cropping && (
+        <CoverEditor srcKey={coverKey} dstKey={coverKey} initial={crop} onError={onError} onClose={() => setCropping(false)}
+          onDone={(url, c) => { setCover(url); setCrop(c); setCropping(false) }} />
+      )}
     </div>
   )
 }

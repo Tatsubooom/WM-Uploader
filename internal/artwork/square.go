@@ -92,3 +92,44 @@ func trimBars(img image.Image) image.Rectangle {
 	}
 	return r
 }
+
+// Crop cuts the square (x, y, side) out of src (pixel coordinates of the decoded picture; the
+// square is moved inside the picture and shrunk to fit) and encodes it as a size×size JPEG.
+func Crop(src []byte, x, y, side, size, quality int) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(src))
+	if err != nil {
+		return nil, fmt.Errorf("artwork: %w", err)
+	}
+	b := img.Bounds()
+	side = max(1, min(side, b.Dx(), b.Dy()))
+	x = max(0, min(x, b.Dx()-side))
+	y = max(0, min(y, b.Dy()-side))
+	crop := image.Rect(0, 0, side, side).Add(b.Min).Add(image.Pt(x, y))
+	dst := image.NewRGBA(image.Rect(0, 0, size, size))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, crop, draw.Src, nil)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// Fit scales src down so that its longer side is at most maxSide (as JPEG), and returns its
+// original size. Used to show a picture in the crop editor.
+func Fit(src []byte, maxSide, quality int) (out []byte, w, h int, err error) {
+	img, _, err := image.Decode(bytes.NewReader(src))
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("artwork: %w", err)
+	}
+	b := img.Bounds()
+	w, h = b.Dx(), b.Dy()
+	scale := min(1, float64(maxSide)/float64(max(w, h)))
+	dw, dh := max(1, int(float64(w)*scale+0.5)), max(1, int(float64(h)*scale+0.5))
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, 0, 0, err
+	}
+	return buf.Bytes(), w, h, nil
+}

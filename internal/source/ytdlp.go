@@ -469,9 +469,10 @@ func lastLine(s string, err error) string {
 	return err.Error()
 }
 
-// squareThumbnail makes a video thumbnail square in place (bars trimmed, the picture fitted
-// whole over a blurred background) so it works as a cover. Square ones are left alone, so
-// running it again on an existing download changes nothing. Errors keep the original.
+// squareThumbnail makes a video thumbnail square in place (bars trimmed, centre-cropped) so it
+// works as a cover. The original is kept as <name>.orig.jpg so the crop can be changed in the
+// app (OriginalThumbnail). Square ones are left alone, so running it again on an existing download
+// changes nothing. Errors keep the original.
 func squareThumbnail(path string) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -481,10 +482,27 @@ func squareThumbnail(path string) {
 	if err != nil || !changed {
 		return
 	}
+	os.WriteFile(origPath(path), b, 0o644)
 	tmp := path + ".tmp"
 	if os.WriteFile(tmp, out, 0o644) == nil {
 		os.Rename(tmp, path)
 	}
+}
+
+func origPath(jpg string) string { return strings.TrimSuffix(jpg, filepath.Ext(jpg)) + ".orig.jpg" }
+
+// OriginalThumbnail returns the video thumbnail as downloaded (before it was made square) for the
+// audio file audio, or nil: <name>.orig.jpg next to it, or cover.orig.jpg in a chapter folder.
+func OriginalThumbnail(audio string) []byte {
+	for _, p := range []string{
+		strings.TrimSuffix(audio, filepath.Ext(audio)) + ".orig.jpg",
+		filepath.Join(filepath.Dir(audio), "cover.orig.jpg"),
+	} {
+		if b, err := os.ReadFile(p); err == nil {
+			return b
+		}
+	}
+	return nil
 }
 
 // DefaultDir is where downloads are kept: %USERPROFILE%\Music\WM-Uploader.

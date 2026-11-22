@@ -17,9 +17,15 @@ export function ChooseCover(arg1:string):Promise<string>;
 
 export function ClearCover(arg1:string):Promise<void>;
 
+export function CoverSource(arg1:string):Promise<main.CoverImage>;
+
 export function CreatePlaylist(arg1:string,arg2:string,arg3:Array<number>):Promise<void>;
 
+export function CropCover(arg1:string,arg2:string,arg3:number,arg4:number,arg5:number):Promise<string>;
+
 export function DeletePlaylist(arg1:string,arg2:number):Promise<void>;
+
+export function DiscardChanges(arg1:string):Promise<void>;
 
 export function Download(arg1:Array<main.DownloadRequest>):Promise<void>;
 

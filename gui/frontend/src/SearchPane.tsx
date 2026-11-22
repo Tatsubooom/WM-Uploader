@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { CancelDownloads, Download, OpenDownloadFolder, Search, SetCookiesBrowser, YtDlpStatus } from '../wailsjs/go/main/App'
 import { main, source } from '../wailsjs/go/models'
 import { EventsOn } from '../wailsjs/runtime/runtime'
-import { fmtMs } from './util'
+import { VIDEO_MIME, fmtMs } from './util'
 
 type DLState = { status: 'waiting' | 'downloading' | 'done' | 'error' | 'cancelled'; fraction: number; message: string }
 
@@ -27,7 +27,8 @@ function save(key: string, v: string) {
 
 type Props = {
   hidden: boolean
-  onDownloaded: (items: main.QueueItem[]) => void
+  /** key is the result's ID (see Download) */
+  onDownloaded: (items: main.QueueItem[], key: string) => void
   onError: (msg: string) => void
 }
 
@@ -53,7 +54,7 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
 
   useEffect(() => EventsOn('download:progress', (e: DownloadEvent) => {
     setDl(d => ({ ...d, [e.key]: { status: e.status, fraction: e.fraction, message: e.message } }))
-    if (e.status === 'done' && e.items?.length) onDownloaded(e.items)
+    if (e.status === 'done' && e.items?.length) onDownloaded(e.items, e.key)
     if (e.status === 'error') onError(`ダウンロードに失敗しました: ${e.message}`)
   }), [onDownloaded, onError])
 
@@ -124,6 +125,7 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
           <div className="dropzone">
             <div className="big">yt-dlp で曲を探してダウンロード</div>
             <div className="muted">YouTube・ニコニコ動画は曲名で検索できます。X はポストの URL を入れてください（動画の音声だけを取り出します）。</div>
+            <div className="muted">検索結果を左の Walkman のアルバムへドラッグすると、そのアルバムに追加する曲としてダウンロードします。</div>
             <div className="muted">取得した曲は転送キューに入ります。AAC 44.1kHz はそのまま、それ以外は AAC 320kbps に変換して転送します。サムネイルがジャケットになります。</div>
             <div className="muted small">X で「ログインが必要」と出るときは、下の「ログイン情報」でログイン済みのブラウザを選んでください（Chrome は起動中だと読めないことがあります。Firefox が確実です）。</div>
             <div className="muted">タイトルは動画の情報から決めます。キューで直してから転送してください。</div>
@@ -135,7 +137,13 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
           results.map(it => {
             const s = dl[it.id]
             return (
-              <div className={`result ${s?.status === 'done' ? 'done' : ''}`} key={it.id || it.url}>
+              <div className={`result ${s?.status === 'done' ? 'done' : ''}`} key={it.id || it.url}
+                draggable={!it.live && !active(it.id) && s?.status !== 'done'}
+                title={!it.live ? '左の Walkman のアルバムへドラッグすると、そのアルバムに追加する曲としてダウンロードします' : undefined}
+                onDragStart={e => {
+                  e.dataTransfer.setData(VIDEO_MIME, JSON.stringify({ id: it.id, url: it.url, title: it.title }))
+                  e.dataTransfer.effectAllowed = 'copy'
+                }}>
                 <div className="thumb">
                   {it.thumbnail ? <img src={it.thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}
                   {it.duration > 0 && <span className="dur">{fmtMs(it.duration * 1000)}</span>}

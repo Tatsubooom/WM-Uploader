@@ -25,6 +25,8 @@ type Library struct {
 	DB       *omg.DB
 	Identity Identity
 	Profile  Profile
+	// stage holds edits not yet written to the device (see Stage); nil writes them at once.
+	stage *staged
 }
 
 // Open identifies the player (see Identify), reads the DB and fills track numbers from the OMA
@@ -388,6 +390,7 @@ func (l *Library) RollbackOMA(results []AddResult) {
 
 // Remove deletes tracks: the DB is rewritten first, then the OMA files are deleted,
 // so an interruption never leaves the DB pointing at missing files.
+// When staged, the tracks leave the model only; ApplyStaged and DeleteOMA finish the job.
 func (l *Library) Remove(ids []int) error {
 	for _, id := range ids {
 		if _, ok := l.DB.Tracks[id]; !ok {
@@ -398,9 +401,20 @@ func (l *Library) Remove(ids []int) error {
 		delete(l.DB.Tracks, id)
 	}
 	l.DB.RemoveFromPlaylists(ids...)
+	if l.stage != nil {
+		for _, id := range ids {
+			l.stage.removed[id] = true
+		}
+		return nil
+	}
 	if err := l.Commit(); err != nil {
 		return err
 	}
+	return l.DeleteOMA(ids)
+}
+
+// DeleteOMA deletes the OMA files of removed tracks (after the DB no longer lists them).
+func (l *Library) DeleteOMA(ids []int) error {
 	var errs []error
 	for _, id := range ids {
 		p := filepath.Join(l.Dev.OMG(), omg.OMAPath(id))
@@ -417,7 +431,7 @@ type TagEdit struct {
 	TrackNo                     *int
 }
 
-// SetTags updates a track's text fields in both the OMA ea3 tag and the model.
+// SetTags updates a track's text fields in both the OMA ea3 tag and the model (staged: the model only).
 // Call Commit afterwards to rewrite the DB.
 func (l *Library) SetTags(id int, e TagEdit) error {
 	t, ok := l.DB.Tracks[id]
@@ -431,19 +445,36 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 		}
 		e.Artist = &a
 	}
-	p := filepath.Join(l.Dev.OMG(), omg.OMAPath(id))
-	b, err := os.ReadFile(p)
-	if err != nil {
+	if l.stage != nil {
+		l.stage.tags[id] = true
+	} else if err := l.rewriteTag(id, func(fs []oma.Frame) []oma.Frame { return editFrames(fs, e) }); err != nil {
 		return err
 	}
-	f, err := oma.Parse(b)
-	if err != nil {
-		return err
+	trunc := func(s string) string { return omg.TruncateUnits(s, omg.MaxTextUnits) }
+	if e.Title != nil {
+		t.Title = trunc(*e.Title)
 	}
+	if e.Artist != nil {
+		t.Artist = trunc(*e.Artist)
+	}
+	if e.Album != nil {
+		t.Album = trunc(*e.Album)
+	}
+	if e.Genre != nil {
+		t.Genre = trunc(*e.Genre)
+	}
+	if e.TrackNo != nil {
+		t.TrackNo = *e.TrackNo
+	}
+	return nil
+}
+
+// editFrames applies a TagEdit to the frames of an ea3 tag.
+func editFrames(fs []oma.Frame, e TagEdit) []oma.Frame {
 	set := map[string]*string{"TIT2": e.Title, "TPE1": e.Artist, "TALB": e.Album, "TCON": e.Genre}
-	frames := make([]oma.Frame, 0, len(f.Frames)+4)
+	frames := make([]oma.Frame, 0, len(fs)+4)
 	seen := map[string]bool{}
-	for _, fr := range f.Frames {
+	for _, fr := range fs {
 		if fr.ID == "TXXX" && e.TrackNo != nil && oma.TXXXDesc(fr.Body) == "OMG_TRACK" {
 			continue // rewritten below
 		}
@@ -461,27 +492,6 @@ func (l *Library) SetTags(id int, e TagEdit) error {
 	}
 	if e.TrackNo != nil {
 		frames = append(frames, oma.TXXXFrame("OMG_TRACK", strconv.Itoa(*e.TrackNo)))
-		t.TrackNo = *e.TrackNo
 	}
-	nb, err := oma.ReplaceTag(b, frames)
-	if err != nil {
-		return err
-	}
-	if err := writeAtomic(p, nb); err != nil {
-		return err
-	}
-	trunc := func(s string) string { return omg.TruncateUnits(s, omg.MaxTextUnits) }
-	if e.Title != nil {
-		t.Title = trunc(*e.Title)
-	}
-	if e.Artist != nil {
-		t.Artist = trunc(*e.Artist)
-	}
-	if e.Album != nil {
-		t.Album = trunc(*e.Album)
-	}
-	if e.Genre != nil {
-		t.Genre = trunc(*e.Genre)
-	}
-	return nil
+	return frames
 }

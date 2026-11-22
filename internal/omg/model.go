@@ -48,6 +48,9 @@ type DB struct {
 	ExInfo, ExMeta map[[24]byte][]byte
 	// Playlists are the user playlists (tree 0x22), in display order.
 	Playlists []*Playlist
+	// Reserved IDs are not handed out by FreeID (removed tracks whose OMA files are deleted only
+	// after the DB has been written).
+	Reserved map[int]bool
 }
 
 // Layout of the database.
@@ -98,7 +101,7 @@ func (db *DB) MaxID() int {
 // FreeID returns the smallest unused track ID.
 func (db *DB) FreeID() (int, error) {
 	for id := 1; id <= MaxTrackID; id++ {
-		if _, ok := db.Tracks[id]; !ok {
+		if _, ok := db.Tracks[id]; !ok && !db.Reserved[id] {
 			return id, nil
 		}
 	}

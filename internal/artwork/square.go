@@ -93,20 +93,28 @@ func trimBars(img image.Image) image.Rectangle {
 	return r
 }
 
-// Crop cuts the square (x, y, side) out of src (pixel coordinates of the decoded picture; the
-// square is moved inside the picture and shrunk to fit) and encodes it as a size×size JPEG.
+// Crop cuts the square (x, y, side) out of src (pixel coordinates of the decoded picture) and
+// encodes it as a size×size JPEG. The square may be larger than the picture or reach past its
+// edges (zoomed out to show a wide thumbnail whole): the uncovered part is black.
 func Crop(src []byte, x, y, side, size, quality int) ([]byte, error) {
 	img, _, err := image.Decode(bytes.NewReader(src))
 	if err != nil {
 		return nil, fmt.Errorf("artwork: %w", err)
 	}
 	b := img.Bounds()
-	side = max(1, min(side, b.Dx(), b.Dy()))
-	x = max(0, min(x, b.Dx()-side))
-	y = max(0, min(y, b.Dy()-side))
+	side = max(1, side)
 	crop := image.Rect(0, 0, side, side).Add(b.Min).Add(image.Pt(x, y))
 	dst := image.NewRGBA(image.Rect(0, 0, size, size))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), img, crop, draw.Src, nil)
+	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.Black), image.Point{}, draw.Src)
+	if r := crop.Intersect(b); !r.Empty() {
+		scale := float64(size) / float64(side)
+		at := func(p image.Point) image.Point {
+			return image.Pt(int(float64(p.X-crop.Min.X)*scale+0.5), int(float64(p.Y-crop.Min.Y)*scale+0.5))
+		}
+		if dr := (image.Rectangle{Min: at(r.Min), Max: at(r.Max)}); !dr.Empty() {
+			draw.CatmullRom.Scale(dst, dr, img, r, draw.Src, nil)
+		}
+	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: quality}); err != nil {
 		return nil, err

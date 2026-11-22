@@ -1,19 +1,23 @@
 import { useEffect, useState } from 'react'
 import { ArtistWidth, MatchRelease, SearchReleases, SetCoverFromRelease } from '../wailsjs/go/main/App'
 import { main } from '../wailsjs/go/models'
-import { QAlbum, QTrack, fmtMs, limits } from './util'
+import { QGroup, QTrack, fmtMs, limits } from './util'
 
 type Props = {
-  album: QAlbum
-  onApply: (patch: Partial<QAlbum>) => void
+  group: QGroup
+  onApply: (patch: Partial<QGroup>) => void
   onClose: () => void
   onError: (msg: string) => void
 }
 
-/** Looks the album up on MusicBrainz and fills in album name, track titles and order, genre and cover. */
-export default function MetaSearch({ album, onApply, onClose, onError }: Props) {
-  const [qAlbum, setQAlbum] = useState(album.name)
-  const [qArtist, setQArtist] = useState(album.artist)
+/**
+ * Looks a group of queued songs up on MusicBrainz (as an album) and fills in the playlist name, song
+ * titles and order, artist, genre and cover (the album cover for every song).
+ */
+export default function MetaSearch({ group, onApply, onClose, onError }: Props) {
+  const album = group
+  const [qAlbum, setQAlbum] = useState(group.dest === 'none' ? '' : group.name)
+  const [qArtist, setQArtist] = useState(group.tracks.find(t => t.artist)?.artist ?? '')
   const [results, setResults] = useState<main.ReleaseResult[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [picked, setPicked] = useState<main.ReleaseMatch | null>(null)
@@ -50,7 +54,7 @@ export default function MetaSearch({ album, onApply, onClose, onError }: Props) 
   const apply = async () => {
     if (!picked) return
     const rel = picked.release
-    const patch: Partial<QAlbum> = {}
+    const patch: Partial<QGroup> = {}
     let tracks: QTrack[] = album.tracks.map((t, i) => {
       const j = picked.match[i]
       if (j < 0) return t
@@ -62,25 +66,24 @@ export default function MetaSearch({ album, onApply, onClose, onError }: Props) 
       const pos = (i: number) => (picked.match[i] >= 0 ? picked.match[i] : 1e6 + i)
       tracks = tracks.map((t, i) => ({ t, p: pos(i) })).sort((a, b) => a.p - b.p).map(x => x.t)
     }
-    patch.tracks = tracks
-    if (opt.album) patch.name = rel.title
     if (opt.artist && picked.artist) {
-      patch.artist = picked.artist
-      patch.artistWidth = await ArtistWidth(picked.artist)
+      const w = await ArtistWidth(picked.artist)
+      tracks = tracks.map(t => ({ ...t, artist: picked.artist, artistWidth: w } as QTrack))
     }
+    if (opt.album && group.dest === 'new') patch.name = rel.title
     if (opt.cover && limits.covers) {
       setLoading('cover')
       try {
-        const url = await SetCoverFromRelease(`album:${album.gid}`, rel.id, rel.releaseGroupId)
-        patch.coverKey = `album:${album.gid}`
-        patch.coverUrl = url
-        patch.crop = undefined
+        const key = `grp:${group.gid}`
+        const url = await SetCoverFromRelease(key, rel.id, rel.releaseGroupId)
+        tracks = tracks.map(t => ({ ...t, coverKey: key, coverUrl: url, crop: undefined } as QTrack))
       } catch (e) {
         onError(String(e))
       } finally {
         setLoading('')
       }
     }
+    patch.tracks = tracks
     onApply(patch)
     onClose()
   }
@@ -153,12 +156,12 @@ export default function MetaSearch({ album, onApply, onClose, onError }: Props) 
               </table>
             </div>
             <div className="meta-opts">
-              {check('album', 'アルバム名')}
+              {check('album', 'プレイリスト名（アルバム名）', group.dest !== 'new')}
               {check('titles', '曲名')}
               {check('order', '曲順（曲番号）')}
               {check('genre', 'ジャンル', !picked.release.genre)}
               {check('artist', picked.artist ? `アーティスト「${picked.artist}」` : `アーティスト（${limits.artistMax > 0 ? `幅 ${limits.artistMax} を超える` : '長すぎる'}ので使えません）`, !picked.artist)}
-              {check('cover', limits.covers ? 'ジャケット' : 'ジャケット（この機種は非対応）', !limits.covers)}
+              {check('cover', limits.covers ? 'ジャケット（全曲）' : 'ジャケット（この機種は非対応）', !limits.covers)}
             </div>
           </>
         )}

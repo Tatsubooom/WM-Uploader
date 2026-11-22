@@ -97,6 +97,9 @@ type LibraryView struct {
 	NeedsGen bool   `json:"needsGen"`
 	// Changes lists the edits made in the app that are not written to the player yet.
 	Changes []string `json:"changes"`
+	// Grouped counts the tracks that still share an album (from SonicStage or an older version);
+	// SplitAlbums gives them albums of their own so each can have its own cover.
+	Grouped int `json:"grouped"`
 }
 
 // GenChoice is a generation the user can pick for an unidentified player.
@@ -160,6 +163,7 @@ func (a *App) GetLibrary(drive string) (*LibraryView, error) {
 	a.prof = lib.Profile
 	v.Profile = lib.Profile
 	v.Tracks, v.Playlists = lib.Tracks(), lib.Playlists()
+	v.Grouped = lib.GroupedTracks()
 	if v.Tracks == nil {
 		v.Tracks = []core.TrackInfo{}
 	}
@@ -226,12 +230,15 @@ type QueueItem struct {
 	Mode        string `json:"mode"`
 	Cover       string `json:"cover"` // preview data URL
 	Error       string `json:"error"`
-	Dir         string `json:"dir"`        // folder of the file
-	Folder      string `json:"folder"`     // folder name (default album name for dropped folders)
-	FromFolder  bool   `json:"fromFolder"` // the file came from a dropped folder
-	TrackNo     int    `json:"trackNo"`    // track number from the tags
-	ArtistWidth int    `json:"artistWidth"`
-	EstBytes    int64  `json:"estBytes"` // estimated size on the device after conversion // display width of Artist (a suggestion, set for downloads)
+	Dir         string `json:"dir"`         // folder of the file
+	Folder      string `json:"folder"`      // folder name (default album name for dropped folders)
+	FromFolder  bool   `json:"fromFolder"`  // the file came from a dropped folder
+	TrackNo     int    `json:"trackNo"`     // track number from the tags
+	ArtistWidth int    `json:"artistWidth"` // display width of Artist (a suggestion, set for downloads)
+	EstBytes    int64  `json:"estBytes"`    // estimated size on the device after conversion
+	// Group is the playlist the item suggests (a dropped folder or zip, the album name typed for a
+	// download, a video split into chapters); "" = a single song.
+	Group string `json:"group"`
 }
 
 var audioExts = map[string]bool{".mp3": true, ".m4a": true, ".mp4": true, ".aac": true, ".opus": true, ".ogg": true,
@@ -327,6 +334,12 @@ func (a *App) probeOne(p string, fromFolder bool) QueueItem {
 		it.Title = strings.TrimSuffix(it.FileName, filepath.Ext(it.FileName))
 	}
 	it.Album, it.Genre = in.Tag("album"), in.Tag("genre")
+	if fromFolder {
+		it.Group = it.Album
+		if it.Group == "" {
+			it.Group = it.Folder
+		}
+	}
 	it.DurationMs = int64(in.Duration * 1000)
 	it.TrackNo = in.TrackNo()
 	it.Codec, it.SampleRate = in.Codec, in.SampleRate
@@ -399,15 +412,19 @@ func (a *App) ArtistWidth(name string) int { return core.DisplayWidth(strings.Tr
 
 // ---- transfer (writes the queue and the collected edits) ----
 
+// TransferItem is one queued song. Every song becomes an album of its own on the player (so it
+// can have its own cover); songs are grouped with playlists.
 type TransferItem struct {
 	ID       string `json:"id"`
-	CoverKey string `json:"coverKey"` // key of the cover to use ("" = none, "dev:<track ID>" = that track's cover)
-	TrackNo  int    `json:"trackNo"`
+	CoverKey string `json:"coverKey"` // key of the cover to use ("" = none)
 	Path     string `json:"path"`
 	Title    string `json:"title"`
 	Artist   string `json:"artist"`
-	Album    string `json:"album"`
 	Genre    string `json:"genre"`
+	// Playlist: an existing one (PlaylistUID > 0), a new one named PlaylistName (one per Group), or none.
+	Group        string `json:"group"`
+	PlaylistUID  int    `json:"playlistUid"`
+	PlaylistName string `json:"playlistName"`
 }
 
 type Progress struct {
@@ -445,9 +462,14 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 			return "", fmt.Errorf("%s: %w", it.Title, err)
 		}
 	}
+	// every song is an album of its own, named after its title (made unique)
+	taken := map[string]bool{}
+	albums := make([]string, len(items))
 	var check []core.AddItem
-	for _, it := range items {
-		t, al, g := it.Title, it.Album, it.Genre
+	for i, it := range items {
+		artist, _ := lib.NormalizeArtist(it.Artist)
+		albums[i] = lib.SongAlbum(0, it.Title, artist, taken)
+		t, al, g := it.Title, albums[i], it.Genre
 		check = append(check, core.AddItem{Artist: it.Artist, Title: &t, Album: &al, Genre: &g})
 	}
 	if err := lib.CheckFits(check); err != nil {
@@ -476,24 +498,13 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("変更の書き込みに失敗しました（書き込む前の状態はバックアップから戻せます）: %w", err)
 	}
-	devCovers := map[string][]byte{}
 	var add []core.AddItem
-	for _, it := range items {
-		t, al, g := it.Title, it.Album, it.Genre
-		var cover []byte
-		if id, ok := strings.CutPrefix(it.CoverKey, "dev:"); ok {
-			if c, seen := devCovers[id]; seen {
-				cover = c
-			} else if n, err := strconv.Atoi(id); err == nil {
-				cover, _ = lib.TrackCover(n)
-				devCovers[id] = cover
-			}
-		} else {
-			a.mu.Lock()
-			cover = a.covers[it.CoverKey]
-			a.mu.Unlock()
-		}
-		no := it.TrackNo
+	for i, it := range items {
+		t, al, g := it.Title, albums[i], it.Genre
+		a.mu.Lock()
+		cover := a.covers[it.CoverKey]
+		a.mu.Unlock()
+		no := 1
 		add = append(add, core.AddItem{Src: it.Path, Artist: it.Artist, Title: &t, Album: &al, Genre: &g, Cover: cover, TrackNo: &no})
 	}
 	results := lib.AddItems(a.ctx, add, core.AddOptions{}, func(i int, r core.AddResult) {
@@ -512,6 +523,10 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	if len(items) > 0 && ok == 0 && changes == 0 {
 		return "", errors.New("転送できた曲がありません")
 	}
+	if err := addToPlaylists(lib, items, results); err != nil {
+		lib.RollbackOMA(results)
+		return "", fmt.Errorf("プレイリストに追加できませんでした（追加した曲は取り消しました）: %w", err)
+	}
 	a.emit(Progress{Status: "commit", Total: len(items), Message: "データベースを書き込み中…"})
 	if err := lib.Commit(); err != nil {
 		lib.RollbackOMA(results)
@@ -528,6 +543,53 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 		msg = append(msg, "削除した曲のファイルの一部を消せませんでした: "+err.Error())
 	}
 	return strings.Join(msg, "。"), nil
+}
+
+// addToPlaylists puts the transferred songs into their playlists, in queue order.
+func addToPlaylists(lib *core.Library, items []TransferItem, results []core.AddResult) error {
+	type dest struct {
+		uid  int
+		name string
+		ids  []int
+	}
+	var order []string
+	byKey := map[string]*dest{}
+	for i, it := range items {
+		if results[i].Err != nil || results[i].ID == 0 {
+			continue
+		}
+		var key string
+		switch {
+		case it.PlaylistUID > 0:
+			key = fmt.Sprintf("uid:%d", it.PlaylistUID)
+		case strings.TrimSpace(it.PlaylistName) != "":
+			key = "new:" + it.Group
+		default:
+			continue
+		}
+		d := byKey[key]
+		if d == nil {
+			d = &dest{uid: it.PlaylistUID, name: it.PlaylistName}
+			byKey[key] = d
+			order = append(order, key)
+		}
+		d.ids = append(d.ids, results[i].ID)
+	}
+	for _, k := range order {
+		d := byKey[k]
+		if d.uid > 0 {
+			i := lib.PlaylistIndex(d.uid)
+			if i < 0 {
+				return errors.New("追加先のプレイリストが見つかりません")
+			}
+			if err := lib.AddToPlaylist(i, d.ids); err != nil {
+				return err
+			}
+		} else if _, err := lib.CreatePlaylist(d.name, d.ids); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- edits of the tracks on the player (kept in the app until Transfer) ----
@@ -617,30 +679,22 @@ func (a *App) CropCover(srcKey, dstKey string, x, y, side int) (string, error) {
 	return preview(out), nil
 }
 
-// ---- album edit on the device ----
+// ---- songs on the player ----
 
-type AlbumTrackEdit struct {
-	ID    int    `json:"id"`
-	Title string `json:"title"`
+type SongEditRequest struct {
+	ID         int    `json:"id"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	CoverKey   string `json:"coverKey"` // key of a new cover picture (see SetCoverFromFile; "" = keep)
+	ClearCover bool   `json:"clearCover"`
 }
 
-type AlbumEditRequest struct {
-	Tracks     []AlbumTrackEdit `json:"tracks"` // in the new order
-	Album      string           `json:"album"`
-	Artist     string           `json:"artist"`
-	CoverKey   string           `json:"coverKey"` // key of a new cover picture (see SetCoverFromFile; "" = keep)
-	ClearCover bool             `json:"clearCover"`
-}
-
-// EditAlbum renames an album, changes its artist, track order, titles and cover.
-func (a *App) EditAlbum(drive string, req AlbumEditRequest) error {
+// EditSong changes a song's title, artist and cover.
+func (a *App) EditSong(drive string, req SongEditRequest) error {
 	if msg := a.CheckArtist(req.Artist); msg != "" {
 		return errors.New(msg)
 	}
-	e := core.AlbumEdit{Album: strings.TrimSpace(req.Album), Artist: req.Artist, ClearCover: req.ClearCover}
-	for _, t := range req.Tracks {
-		e.Tracks = append(e.Tracks, core.AlbumTrack{ID: t.ID, Title: t.Title})
-	}
+	e := core.SongEdit{ID: req.ID, Title: req.Title, Artist: req.Artist, ClearCover: req.ClearCover}
 	if req.CoverKey != "" {
 		a.mu.Lock()
 		e.Cover = a.covers[req.CoverKey]
@@ -650,31 +704,53 @@ func (a *App) EditAlbum(drive string, req AlbumEditRequest) error {
 		}
 	}
 	return a.stage(drive, func(l *core.Library) (string, error) {
-		if len(e.Tracks) == 0 {
-			return "", errors.New("曲がありません")
-		}
-		what := albumLabel(l, e.Tracks[0].ID) + "を編集"
-		return what, l.EditAlbum(e)
+		return trackLabel(l, req.ID) + "を編集", l.EditSong(e)
 	})
 }
 
-// MoveTracks moves tracks into the album of track target.
-func (a *App) MoveTracks(drive string, ids []int, target int) error {
-	return a.stage(drive, func(l *core.Library) (string, error) {
-		what := countLabel(l, ids) + "を" + albumLabel(l, target) + "へ移動"
-		return what, l.MoveTracks(ids, target)
-	})
-}
-
-// SetAlbumCover sets a picture file as the cover of the album of track id.
-func (a *App) SetAlbumCover(drive string, id int, path string) error {
+// SetSongCover sets a picture file (dropped on a song) as the song's cover.
+func (a *App) SetSongCover(drive string, id int, path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	return a.stage(drive, func(l *core.Library) (string, error) {
-		return albumLabel(l, id) + "のジャケットを変更", l.SetAlbumCover(id, b)
+		t := l.DB.Tracks[id]
+		if t == nil {
+			return "", fmt.Errorf("曲ID %d はありません", id)
+		}
+		return trackLabel(l, id) + "のジャケットを変更", l.EditSong(core.SongEdit{ID: id, Title: t.Title, Artist: t.Artist, Cover: b})
 	})
+}
+
+// SplitAlbums gives every song that shares an album an album of its own (so each can have its own
+// cover) and turns those albums into playlists.
+func (a *App) SplitAlbums(drive string) error {
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		n := l.GroupedTracks()
+		made, err := l.SplitAlbums()
+		return fmt.Sprintf("アルバムにまとまっていた %d 曲を曲ごとに分け、プレイリストを %d 個作成", n, made), err
+	})
+}
+
+// TrackCovers returns small previews of the covers of the given songs (as edited in the app);
+// songs without a cover are left out.
+func (a *App) TrackCovers(drive string, ids []int) (map[int]string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, err := a.openSession(drive, false)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]string{}
+	for _, id := range ids {
+		if b, err := s.lib.TrackCover(id); err == nil && b != nil {
+			if pv := preview(b); pv != "" {
+				out[id] = pv
+			}
+		}
+	}
+	return out, nil
 }
 
 // ---- playlists (index = position in the list, 0-based) ----
@@ -721,6 +797,21 @@ func (a *App) AddToPlaylist(drive string, i int, ids []int) error {
 func (a *App) SetPlaylistTracks(drive string, i int, ids []int) error {
 	return a.stage(drive, func(l *core.Library) (string, error) {
 		return plLabel(l, i) + "の曲を変更", l.SetPlaylistTracks(i, ids)
+	})
+}
+
+// MoveBetweenPlaylists moves songs from playlist from (-1 = not from a playlist: added) into
+// playlist to at position at (-1 = the end). from == to reorders.
+func (a *App) MoveBetweenPlaylists(drive string, from, to int, ids []int, at int) error {
+	return a.stage(drive, func(l *core.Library) (string, error) {
+		what := plLabel(l, to) + "に" + countLabel(l, ids) + "を追加"
+		switch {
+		case from == to:
+			what = plLabel(l, to) + "を並べ替え"
+		case from >= 0:
+			what = countLabel(l, ids) + "を" + plLabel(l, from) + "から" + plLabel(l, to) + "へ移動"
+		}
+		return what, l.MoveBetweenPlaylists(from, to, ids, at)
 	})
 }
 

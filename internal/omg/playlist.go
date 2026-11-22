@@ -29,6 +29,9 @@ type Playlist struct {
 	Tracks []int
 	// PICP / PIC0 are kept from an existing database (SonicStage can attach a picture).
 	PICP, PIC0 string
+	// UID identifies the playlist while the app runs (positions change when playlists are
+	// moved or deleted). Not stored on the device; 0 until core assigns one.
+	UID int
 }
 
 // liveTracks returns the playlist's tracks that still exist, without duplicates.

@@ -179,8 +179,8 @@ func (a *App) downloadOne(ctx context.Context, y *source.YtDlp, dir string, r Do
 			if d.Info.TrackNumber > 0 {
 				it.TrackNo = d.Info.TrackNumber
 			}
-			// only a suggestion the user sees and can edit in the queue; too long names are left out
-			if ar := d.Info.ArtistName(); ar != "" && a.artistFits(ar) {
+			// the uploader (channel / user / account) as the artist; the user can edit it in the queue
+			if ar := d.Info.UploaderName(); ar != "" {
 				it.Artist, it.ArtistWidth = ar, core.DisplayWidth(ar)
 			}
 		}
@@ -220,7 +220,7 @@ func (a *App) chapterItems(d *source.Download, parts []source.Part, album string
 			continue
 		}
 		it.Title, it.Album, it.TrackNo = p.Title, album, p.No
-		if ar := d.Info.ArtistName(); ar != "" && a.artistFits(ar) {
+		if ar := d.Info.UploaderName(); ar != "" {
 			it.Artist, it.ArtistWidth = ar, core.DisplayWidth(ar)
 		}
 		items = append(items, it)

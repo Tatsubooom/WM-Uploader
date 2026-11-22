@@ -312,6 +312,14 @@ func (in *Info) ArtistName() string {
 	return ""
 }
 
+// UploaderName returns who posted the video: the YouTube channel, the niconico user or channel, the
+// X account's display name. A YouTube Music "Artist - Topic" channel gives just "Artist".
+func (in *Info) UploaderName() string {
+	return strings.TrimSpace(topicSuffix.ReplaceAllString(in.channel(), ""))
+}
+
+var topicSuffix = regexp.MustCompile(`(?i)\s*-\s*topic$`)
+
 func (in *Info) channel() string {
 	if in.Channel != "" {
 		return in.Channel

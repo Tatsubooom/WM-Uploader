@@ -494,12 +494,6 @@ func (a *App) RemoveTracks(drive string, ids []int) error {
 // 0 means no width limit (only the DB's 61 characters).
 func (a *App) ArtistMaxCols() int { return a.profile().ArtistMaxCols }
 
-// artistFits tells whether a suggested artist name fits the current player.
-func (a *App) artistFits(name string) bool {
-	_, err := core.NormalizeArtistMax(name, a.profile().ArtistMaxCols)
-	return err == nil
-}
-
 var _ = omg.MaxTrackID
 
 // ---- images ----

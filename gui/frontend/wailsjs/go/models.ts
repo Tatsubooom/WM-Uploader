@@ -109,7 +109,7 @@ export namespace main {
 	    tracks: AlbumTrackEdit[];
 	    album: string;
 	    artist: string;
-	    coverPath: string;
+	    coverKey: string;
 	    clearCover: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -121,7 +121,7 @@ export namespace main {
 	        this.tracks = this.convertValues(source["tracks"], AlbumTrackEdit);
 	        this.album = source["album"];
 	        this.artist = source["artist"];
-	        this.coverPath = source["coverPath"];
+	        this.coverKey = source["coverKey"];
 	        this.clearCover = source["clearCover"];
 	    }
 	
@@ -144,6 +144,22 @@ export namespace main {
 		}
 	}
 	
+	export class CoverImage {
+	    url: string;
+	    width: number;
+	    height: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CoverImage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	    }
+	}
 	export class DeviceInfo {
 	    drive: string;
 	    label: string;
@@ -207,6 +223,7 @@ export namespace main {
 	    playlists: core.PlaylistInfo[];
 	    genError: string;
 	    needsGen: boolean;
+	    changes: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new LibraryView(source);
@@ -222,6 +239,7 @@ export namespace main {
 	        this.playlists = this.convertValues(source["playlists"], core.PlaylistInfo);
 	        this.genError = source["genError"];
 	        this.needsGen = source["needsGen"];
+	        this.changes = source["changes"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

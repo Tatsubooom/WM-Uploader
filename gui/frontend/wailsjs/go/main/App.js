@@ -30,12 +30,24 @@ export function ClearCover(arg1) {
   return window['go']['main']['App']['ClearCover'](arg1);
 }
 
+export function CoverSource(arg1) {
+  return window['go']['main']['App']['CoverSource'](arg1);
+}
+
 export function CreatePlaylist(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreatePlaylist'](arg1, arg2, arg3);
 }
 
+export function CropCover(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['CropCover'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function DeletePlaylist(arg1, arg2) {
   return window['go']['main']['App']['DeletePlaylist'](arg1, arg2);
+}
+
+export function DiscardChanges(arg1) {
+  return window['go']['main']['App']['DiscardChanges'](arg1);
 }
 
 export function Download(arg1) {

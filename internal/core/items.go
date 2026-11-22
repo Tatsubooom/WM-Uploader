@@ -30,6 +30,10 @@ func (l *Library) AddItems(ctx context.Context, items []AddItem, opt AddOptions,
 	results := make([]AddResult, len(items))
 	albumCover := map[string]int{} // album key -> track ID whose cover is used
 	covers := map[int][]byte{}
+	hadPics := map[string]bool{}
+	for k := range l.DB.AlbumPics {
+		hadPics[k] = true
+	}
 	for i, it := range items {
 		a, err := l.NormalizeArtist(it.Artist)
 		if err != nil {
@@ -44,7 +48,8 @@ func (l *Library) AddItems(ctx context.Context, items []AddItem, opt AddOptions,
 				} else {
 					covers[r.ID] = it.Cover
 					key := l.DB.Tracks[r.ID].AlbumKey()
-					if _, done := albumCover[key]; !done {
+					// an album already on the device keeps its thumbnails
+					if _, done := albumCover[key]; !done && !hadPics[key] {
 						albumCover[key] = r.ID
 					}
 				}

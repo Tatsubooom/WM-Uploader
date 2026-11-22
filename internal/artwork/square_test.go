@@ -75,3 +75,44 @@ func TestSquareFit(t *testing.T) {
 		t.Errorf("square image changed")
 	}
 }
+
+func TestCropAndFit(t *testing.T) {
+	// left half red, right half blue
+	img := image.NewRGBA(image.Rect(0, 0, 200, 100))
+	for y := 0; y < 100; y++ {
+		for x := 0; x < 200; x++ {
+			c := color.RGBA{220, 0, 0, 255}
+			if x >= 100 {
+				c = color.RGBA{0, 0, 220, 255}
+			}
+			img.Set(x, y, c)
+		}
+	}
+	src := encode(t, img)
+	out, err := Crop(src, 120, 0, 60, 50, 90) // inside the blue half
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := image.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Bounds().Dx() != 50 || got.Bounds().Dy() != 50 {
+		t.Fatalf("size %v", got.Bounds())
+	}
+	if r, _, b, _ := got.At(25, 25).RGBA(); b>>8 < 150 || r>>8 > 60 {
+		t.Errorf("centre not blue: r=%d b=%d", r>>8, b>>8)
+	}
+	// a square sticking out of the picture is moved inside and shrunk
+	if _, err := Crop(src, 190, -5, 500, 50, 90); err != nil {
+		t.Fatal(err)
+	}
+	fit, w, h, err := Fit(src, 100, 90)
+	if err != nil || w != 200 || h != 100 {
+		t.Fatalf("Fit: %v %d %d", err, w, h)
+	}
+	fi, _, _ := image.Decode(bytes.NewReader(fit))
+	if fi.Bounds().Dx() != 100 || fi.Bounds().Dy() != 50 {
+		t.Errorf("Fit size %v", fi.Bounds())
+	}
+}

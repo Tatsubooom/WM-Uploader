@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { core, main } from '../wailsjs/go/models'
 import { DeviceAlbum } from './AlbumEditor'
-import { fmtMs, limits } from './util'
+import { DraggedVideo, QTrack, TRACK_MIME, VIDEO_MIME, fmtMs, limits } from './util'
 
 export const DEV_TRACK_MIME = 'application/x-wmu-devtrack'
 
@@ -12,6 +12,12 @@ type Props = {
   setSelected: (f: (s: Set<number>) => Set<number>) => void
   onEdit: (a: DeviceAlbum) => void
   onMove: (ids: number[], target: DeviceAlbum) => void
+  /** queued tracks that will be added to each album (key: ID of the album's first track) */
+  pending: Map<number, QTrack[]>
+  /** a track of the transfer queue dropped on an album */
+  onQueueDrop: (queueTrackId: string, target: DeviceAlbum) => void
+  /** a search result dropped on an album: download it into that album */
+  onVideoDrop: (v: DraggedVideo, target: DeviceAlbum) => void
   busy: boolean
 }
 
@@ -36,7 +42,9 @@ export function coverOrder(tracks: core.TrackInfo[]) {
 
 export { albumKey }
 
-export default function LibraryPane({ lib, albums, selected, setSelected, onEdit, onMove, busy }: Props) {
+const ACCEPT = [DEV_TRACK_MIME, TRACK_MIME, VIDEO_MIME]
+
+export default function LibraryPane({ lib, albums, selected, setSelected, onEdit, onMove, pending, onQueueDrop, onVideoDrop, busy }: Props) {
   const [over, setOver] = useState('')
   const toggle = (ids: number[], on: boolean) => setSelected(s => {
     const n = new Set(s)
@@ -51,21 +59,31 @@ export default function LibraryPane({ lib, albums, selected, setSelected, onEdit
         const ids = g.tracks.map(t => t.id)
         const ms = g.tracks.reduce((s, t) => s + t.lengthMs, 0)
         const key = albumKey(g)
+        const adds = pending.get(g.tracks[0].id) ?? []
+        const lastNo = Math.max(0, ...g.tracks.map(t => t.trackNo))
         return (
           <div className={`album ${over === key ? 'drop-into' : ''}`} key={`${key}/${g.tracks[0].id}`}
             onDragOver={e => {
-              if (!e.dataTransfer.types.includes(DEV_TRACK_MIME)) return
+              if (busy || !ACCEPT.some(m => e.dataTransfer.types.includes(m))) return
               e.preventDefault()
               setOver(key)
             }}
             onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver('') }}
             onDrop={e => {
-              const raw = e.dataTransfer.getData(DEV_TRACK_MIME)
               setOver('')
-              if (!raw) return
+              const dev = e.dataTransfer.getData(DEV_TRACK_MIME)
+              const q = e.dataTransfer.getData(TRACK_MIME)
+              const v = e.dataTransfer.getData(VIDEO_MIME)
+              if (!dev && !q && !v) return
               e.preventDefault()
-              const moving = raw.split(',').map(Number).filter(id => !ids.includes(id))
-              if (moving.length) onMove(moving, g)
+              if (dev) {
+                const moving = dev.split(',').map(Number).filter(id => !ids.includes(id))
+                if (moving.length) onMove(moving, g)
+              } else if (q) {
+                onQueueDrop(q, g)
+              } else {
+                try { onVideoDrop(JSON.parse(v), g) } catch { /* not ours */ }
+              }
             }}>
             <div className="album-head">
               <div className="dev-cover" data-cover-drop={limits.covers ? `dev:${g.tracks[0].id}` : undefined}
@@ -74,7 +92,7 @@ export default function LibraryPane({ lib, albums, selected, setSelected, onEdit
               </div>
               <div className="album-meta">
                 <div className="album-title">{g.album || 'Unknown Album'}</div>
-                <div className="muted">{g.artist} ・ {g.tracks.length} 曲 ・ {fmtMs(ms)}</div>
+                <div className="muted">{g.artist} ・ {g.tracks.length} 曲 ・ {fmtMs(ms)}{adds.length > 0 ? ` ・ ＋${adds.length} 曲（転送待ち）` : ''}</div>
               </div>
               <button className="ghost small-btn" disabled={busy} onClick={() => onEdit(g)}>編集</button>
               <input type="checkbox" title="アルバムの曲をすべて選択"
@@ -98,10 +116,23 @@ export default function LibraryPane({ lib, albums, selected, setSelected, onEdit
                 <span className="muted len">{fmtMs(t.lengthMs)}</span>
               </label>
             ))}
+            {adds.map((t, i) => (
+              <div className="track pending" key={t.id} title="転送キューにある曲です。「Walkman に転送」でこのアルバムに入ります">
+                <span className="handle" />
+                <span className="badge conv">転送待ち</span>
+                <span className="no">{lastNo + i + 1}</span>
+                <span className="title">{t.title}</span>
+                <span className="muted len">{fmtMs(t.durationMs)}</span>
+              </div>
+            ))}
           </div>
         )
       })}
-      {albums.length > 1 && <div className="hint muted">曲を別のアルバムへドラッグすると移動できます（チェックした曲はまとめて移動）。{limits.covers ? '画像をアルバムの画像にドロップするとジャケットを変更できます。' : ''}</div>}
+      {albums.length > 0 && <div className="hint muted">
+        曲を別のアルバムへドラッグすると移動できます（チェックした曲はまとめて移動）。転送キューの曲や検索結果も、ここのアルバムへドロップすると、そのアルバムに追加されます。
+        {limits.covers ? '画像をアルバムの画像にドロップするとジャケットを変更できます。' : ''}
+        変更は「Walkman に転送」を押すまで書き込みません。
+      </div>}
     </div>
   )
 }

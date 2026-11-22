@@ -74,6 +74,7 @@ export default function MetaSearch({ album, onApply, onClose, onError }: Props) 
         const url = await SetCoverFromRelease(`album:${album.gid}`, rel.id, rel.releaseGroupId)
         patch.coverKey = `album:${album.gid}`
         patch.coverUrl = url
+        patch.crop = undefined
       } catch (e) {
         onError(String(e))
       } finally {

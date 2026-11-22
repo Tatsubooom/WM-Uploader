@@ -8,6 +8,9 @@ export const artistLimitText = () =>
   limits.artistMax > 0 ? `全角 ${limits.artistMax / 2} 文字 / 半角 ${limits.artistMax} 文字まで` : '61 文字まで'
 export const IMAGE_EXT = /\.(jpe?g|png|webp)$/i
 export const TRACK_MIME = 'application/x-wmu-track'
+/** a search result dragged onto an album on the player: JSON {id, url, title} */
+export const VIDEO_MIME = 'application/x-wmu-video'
+export type DraggedVideo = { id: string; url: string; title: string }
 
 export function fmtMs(ms: number) {
   const s = Math.round(ms / 1000)
@@ -33,6 +36,29 @@ export type QAlbum = {
   coverKey: string // explicit album cover ("album:<gid>"), "" = use the first track's own cover
   coverUrl: string
   tracks: QTrack[]
+  /** set when the tracks go into an album already on the player (name, artist and cover come from it) */
+  target?: Target
+  /** the last crop made in the cover editor (pixels of the original picture) */
+  crop?: Crop
+}
+
+/** An album on the player, identified by one of its tracks (its name may still change in the app). */
+export type Target = { id: number; album: string; artist: string }
+export type Crop = { x: number; y: number; side: number }
+
+/** Adds probed items to the queue album that goes into target (created if needed). */
+export function addToTarget(existing: QAlbum[], items: main.QueueItem[], target: Target): QAlbum[] {
+  const out = existing.map(a => ({ ...a, tracks: [...a.tracks] }))
+  let al = out.find(a => a.target?.id === target.id)
+  if (!al) {
+    al = {
+      gid: newGid(), key: `dev|${target.id}`, name: target.album, artist: target.artist, artistWidth: 0,
+      coverKey: '', coverUrl: '', tracks: [], target,
+    }
+    out.push(al)
+  }
+  al.tracks.push(...items)
+  return out
 }
 
 export function albumCover(a: QAlbum): { key: string; url: string } {

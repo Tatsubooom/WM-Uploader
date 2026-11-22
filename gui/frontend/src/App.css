@@ -251,3 +251,40 @@ select.pl-add { background: var(--panel); border: 1px solid var(--border); borde
 }
 .gen-choice.on { outline: 2px solid var(--accent); outline-offset: -1px; }
 .gen-choice:hover:not(:disabled) { background: var(--panel-2); }
+
+/* ---- edits not yet written ---- */
+.changes-chip {
+  border: 1px solid var(--warn); background: var(--warn-weak); color: var(--warn); border-radius: 12px;
+  padding: 2px 10px; font-size: 12px; font-weight: 600;
+}
+.changes-chip:hover:not(:disabled) { background: var(--warn-weak); filter: brightness(0.97); }
+.changes {
+  margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn-weak);
+  font-size: 12px; max-height: 30vh; overflow-y: auto;
+}
+.changes ol { margin: 0 0 6px; padding-left: 20px; }
+.changes .row { display: flex; align-items: center; gap: 8px; }
+
+/* queued tracks inside an album on the player */
+.track.pending { cursor: default; color: var(--muted); font-style: italic; }
+.track.pending:hover { background: transparent; }
+.track.pending .handle { width: 10px; }
+
+/* queue album added to an album on the player */
+.qalbum.into-dev { border-color: var(--accent); }
+select.target {
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; color: var(--text);
+  font-size: 12px; max-width: 100%;
+}
+.dev-target { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
+
+/* ---- cover crop ---- */
+.modal.crop { width: auto; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.crop-view {
+  position: relative; overflow: hidden; align-self: center; cursor: grab; touch-action: none; border-radius: 6px;
+  background: #000; outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.crop-view:active { cursor: grabbing; }
+.crop-view img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; pointer-events: none; }
+.crop-controls { display: flex; align-items: center; gap: 8px; }
+.crop-controls input[type="range"] { flex: 1; accent-color: var(--accent); }

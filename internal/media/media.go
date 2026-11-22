@@ -47,7 +47,7 @@ type probeJSON struct {
 
 // Probe runs ffprobe on path.
 func Probe(ctx context.Context, path string) (*Info, error) {
-	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", path).Output()
+	out, err := command(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", path).Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return nil, fmt.Errorf("ffprobe %s: %s", path, strings.TrimSpace(string(ee.Stderr)))
@@ -128,7 +128,7 @@ func TranscodeMP3(ctx context.Context, src, dst string, kbps int, channels int) 
 		args = append(args, "-ac", "2")
 	}
 	args = append(args, "-c:a", "libmp3lame", "-b:a", fmt.Sprintf("%dk", kbps), "-id3v2_version", "0", "-f", "mp3", dst)
-	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
+	out, err := command(ctx, "ffmpeg", args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -147,7 +147,7 @@ func Available() error {
 
 // ExtractCover returns the first attached picture of src as JPEG bytes.
 func ExtractCover(ctx context.Context, src string) ([]byte, error) {
-	out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", src, "-an", "-map", "0:v:0",
+	out, err := command(ctx, "ffmpeg", "-v", "error", "-i", src, "-an", "-map", "0:v:0",
 		"-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "-").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg cover: %w", err)
@@ -162,7 +162,7 @@ var LosslessCodecs = map[string]bool{"flac": true, "alac": true, "wavpack": true
 
 // CopyADTS rewraps the AAC stream of src as ADTS without re-encoding.
 func CopyADTS(ctx context.Context, src, dst string) error {
-	out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-map", "0:a:0",
+	out, err := command(ctx, "ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-map", "0:a:0",
 		"-map_metadata", "-1", "-c:a", "copy", "-f", "adts", dst).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
@@ -177,7 +177,7 @@ func TranscodeAAC(ctx context.Context, src, dst string, kbps, channels int) erro
 		args = append(args, "-ac", "2")
 	}
 	args = append(args, "-c:a", "aac", "-b:a", fmt.Sprintf("%dk", kbps), "-f", "adts", dst)
-	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
+	out, err := command(ctx, "ffmpeg", args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -193,9 +193,20 @@ func CutCopy(ctx context.Context, src, dst string, start, end float64) error {
 		args = append(args, "-to", strconv.FormatFloat(end, 'f', 3, 64))
 	}
 	args = append(args, "-i", src, "-vn", "-map", "0:a:0", "-map_metadata", "-1", "-c:a", "copy", dst)
-	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
+	out, err := command(ctx, "ffmpeg", args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// command runs ffmpeg / ffprobe without a console and, for ffmpeg, without reading the keyboard
+// (-nostdin), so typing in the app can never stop a conversion.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	if name == "ffmpeg" {
+		args = append([]string{"-nostdin"}, args...)
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	hide(cmd)
+	return cmd
 }

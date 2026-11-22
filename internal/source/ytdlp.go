@@ -175,6 +175,12 @@ func (y *YtDlp) Search(ctx context.Context, site, q string, n int) ([]Item, erro
 			return nil, errors.New("X は検索できません。ポストの URL を入れてください")
 		}
 	}
+	if !IsURL(q) && site != SiteX && site != SiteNiconico {
+		if items, err := SearchYouTube(ctx, q, n); err == nil && len(items) > 0 {
+			return items, nil
+		}
+		// fall back to yt-dlp (slower, but follows YouTube's changes)
+	}
 	target := q
 	if !IsURL(q) {
 		target = fmt.Sprintf("ytsearch%d:%s", n, q)

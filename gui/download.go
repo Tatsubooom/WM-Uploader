@@ -179,17 +179,20 @@ func (a *App) downloadOne(ctx context.Context, y *source.YtDlp, dir string, r Do
 			if d.Info.TrackNumber > 0 {
 				it.TrackNo = d.Info.TrackNumber
 			}
-			// only a suggestion the user sees and can edit in the queue; too long names are left out
-			if ar := d.Info.ArtistName(); ar != "" && a.artistFits(ar) {
+			// the uploader (channel / user / account) as the artist; the user can edit it in the queue
+			if ar := d.Info.UploaderName(); ar != "" {
 				it.Artist, it.ArtistWidth = ar, core.DisplayWidth(ar)
 			}
 		}
 		if al := strings.TrimSpace(r.Album); al != "" {
-			it.Album = al
+			it.Album, it.Group = al, al
 		} else if len(res) > 1 && it.Album == "" && len(items) > 0 {
 			it.Album = items[0].Album // several videos of one post stay in one album
 		} else if len(res) > 1 && it.Album == "" {
 			it.Album = it.Title
+		}
+		if len(res) > 1 && it.Group == "" {
+			it.Group = it.Album // several videos of one post: one playlist
 		}
 		if len(res) > 1 && it.TrackNo == 0 {
 			it.TrackNo = i + 1
@@ -219,8 +222,8 @@ func (a *App) chapterItems(d *source.Download, parts []source.Part, album string
 		if it.Error != "" {
 			continue
 		}
-		it.Title, it.Album, it.TrackNo = p.Title, album, p.No
-		if ar := d.Info.ArtistName(); ar != "" && a.artistFits(ar) {
+		it.Title, it.Album, it.TrackNo, it.Group = p.Title, album, p.No, album
+		if ar := d.Info.UploaderName(); ar != "" {
 			it.Artist, it.ArtistWidth = ar, core.DisplayWidth(ar)
 		}
 		items = append(items, it)

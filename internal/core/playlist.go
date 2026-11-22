@@ -7,9 +7,11 @@ import (
 	"github.com/Tatsubooom/WM-Uploader/internal/omg"
 )
 
-// PlaylistInfo is a playlist as shown to the user. Index is its position (0-based).
+// PlaylistInfo is a playlist as shown to the user. Index is its position (0-based);
+// UID stays the same while the library is open.
 type PlaylistInfo struct {
 	Index    int    `json:"index"`
+	UID      int    `json:"uid"`
 	Name     string `json:"name"`
 	Tracks   []int  `json:"tracks"`
 	LengthMs uint32 `json:"lengthMs"`
@@ -19,7 +21,7 @@ type PlaylistInfo struct {
 func (l *Library) Playlists() []PlaylistInfo {
 	out := []PlaylistInfo{}
 	for i, p := range l.DB.Playlists {
-		pi := PlaylistInfo{Index: i, Name: p.Name, Tracks: append([]int{}, p.Tracks...)}
+		pi := PlaylistInfo{Index: i, UID: l.playlistUID(p), Name: p.Name, Tracks: append([]int{}, p.Tracks...)}
 		for _, id := range p.Tracks {
 			if t := l.DB.Tracks[id]; t != nil {
 				pi.LengthMs += t.LengthMs
@@ -28,6 +30,77 @@ func (l *Library) Playlists() []PlaylistInfo {
 		out = append(out, pi)
 	}
 	return out
+}
+
+func (l *Library) playlistUID(p *omg.Playlist) int {
+	if p.UID == 0 {
+		for _, q := range l.DB.Playlists {
+			p.UID = max(p.UID, q.UID)
+		}
+		p.UID++
+	}
+	return p.UID
+}
+
+// PlaylistIndex returns the position of the playlist with the given UID, or -1.
+func (l *Library) PlaylistIndex(uid int) int {
+	for i, p := range l.DB.Playlists {
+		if l.playlistUID(p) == uid {
+			return i
+		}
+	}
+	return -1
+}
+
+// MoveBetweenPlaylists takes tracks out of playlist from and inserts them into playlist to at
+// position at (-1 = the end). from may be -1 (tracks not taken from a playlist). Tracks already
+// in to are moved to the new position. Call Commit afterwards.
+func (l *Library) MoveBetweenPlaylists(from, to int, ids []int, at int) error {
+	dst, err := l.playlist(to)
+	if err != nil {
+		return err
+	}
+	if err := l.checkTracks(ids); err != nil {
+		return err
+	}
+	moving := map[int]bool{}
+	for _, id := range ids {
+		moving[id] = true
+	}
+	if from >= 0 && from != to {
+		src, err := l.playlist(from)
+		if err != nil {
+			return err
+		}
+		var kept []int
+		for _, id := range src.Tracks {
+			if !moving[id] {
+				kept = append(kept, id)
+			}
+		}
+		src.Tracks = kept
+	}
+	// position counted in the destination without the moving tracks
+	var rest []int
+	before := 0
+	for i, id := range dst.Tracks {
+		if moving[id] {
+			if at >= 0 && i < at {
+				before++
+			}
+			continue
+		}
+		rest = append(rest, id)
+	}
+	if at < 0 || at-before > len(rest) {
+		at = len(rest)
+	} else {
+		at -= before
+	}
+	out := append([]int{}, rest[:at]...)
+	out = append(out, dedupe(nil, ids)...)
+	dst.Tracks = append(out, rest[at:]...)
+	return nil
 }
 
 func playlistName(name string) (string, error) {

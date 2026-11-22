@@ -29,7 +29,7 @@ export function DiscardChanges(arg1:string):Promise<void>;
 
 export function Download(arg1:Array<main.DownloadRequest>):Promise<void>;
 
-export function EditAlbum(arg1:string,arg2:main.AlbumEditRequest):Promise<void>;
+export function EditSong(arg1:string,arg2:main.SongEditRequest):Promise<void>;
 
 export function GenChoices():Promise<Array<main.GenChoice>>;
 
@@ -39,9 +39,9 @@ export function ListDevices():Promise<Array<main.DeviceInfo>>;
 
 export function MatchRelease(arg1:string,arg2:Array<main.LocalTrack>):Promise<main.ReleaseMatch>;
 
-export function MovePlaylist(arg1:string,arg2:number,arg3:number):Promise<void>;
+export function MoveBetweenPlaylists(arg1:string,arg2:number,arg3:number,arg4:Array<number>,arg5:number):Promise<void>;
 
-export function MoveTracks(arg1:string,arg2:Array<number>,arg3:number):Promise<void>;
+export function MovePlaylist(arg1:string,arg2:number,arg3:number):Promise<void>;
 
 export function OpenDownloadFolder():Promise<void>;
 
@@ -59,8 +59,6 @@ export function Search(arg1:string,arg2:string,arg3:number):Promise<Array<source
 
 export function SearchReleases(arg1:string,arg2:string,arg3:number):Promise<Array<main.ReleaseResult>>;
 
-export function SetAlbumCover(arg1:string,arg2:number,arg3:string):Promise<void>;
-
 export function SetCookiesBrowser(arg1:string):Promise<void>;
 
 export function SetCoverFromFile(arg1:string,arg2:string):Promise<string>;
@@ -71,7 +69,13 @@ export function SetGeneration(arg1:string,arg2:number):Promise<void>;
 
 export function SetPlaylistTracks(arg1:string,arg2:number,arg3:Array<number>):Promise<void>;
 
+export function SetSongCover(arg1:string,arg2:number,arg3:string):Promise<void>;
+
+export function SplitAlbums(arg1:string):Promise<void>;
+
 export function TrackCover(arg1:string,arg2:number):Promise<string>;
+
+export function TrackCovers(arg1:string,arg2:Array<number>):Promise<Record<number, string>>;
 
 export function Transfer(arg1:string,arg2:Array<main.TransferItem>):Promise<string>;
 

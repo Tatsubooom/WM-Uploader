@@ -104,8 +104,8 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
         </button>
       </div>
       <div className="search-opts">
-        <input value={album} placeholder="まとめるアルバム名（空欄なら曲ごとに別アルバム）" onChange={e => setAlbum(e.target.value)} />
-        <label className="check" title="メドレーや全曲動画などチャプターのある動画を、チャプターごとの曲に分けて 1 つのアルバムにします（再エンコードなし）">
+        <input value={album} placeholder="まとめるプレイリスト名（空欄ならプレイリストに入れない）" onChange={e => setAlbum(e.target.value)} />
+        <label className="check" title="メドレーや全曲動画などチャプターのある動画を、チャプターごとの曲に分けて 1 つのプレイリストにします（再エンコードなし）">
           <input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} />
           チャプターで分割
         </label>
@@ -125,7 +125,7 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
           <div className="dropzone">
             <div className="big">yt-dlp で曲を探してダウンロード</div>
             <div className="muted">YouTube・ニコニコ動画は曲名で検索できます。X はポストの URL を入れてください（動画の音声だけを取り出します）。</div>
-            <div className="muted">検索結果を左の Walkman のアルバムへドラッグすると、そのアルバムに追加する曲としてダウンロードします。</div>
+            <div className="muted">検索結果を左の Walkman のプレイリストへドラッグすると、そのプレイリストに追加する曲としてダウンロードします。</div>
             <div className="muted">取得した曲は転送キューに入ります。AAC 44.1kHz はそのまま、それ以外は AAC 320kbps に変換して転送します。サムネイルがジャケットになります。</div>
             <div className="muted small">X で「ログインが必要」と出るときは、下の「ログイン情報」でログイン済みのブラウザを選んでください（Chrome は起動中だと読めないことがあります。Firefox が確実です）。</div>
             <div className="muted">タイトルは動画の情報から決めます。キューで直してから転送してください。</div>
@@ -139,7 +139,7 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
             return (
               <div className={`result ${s?.status === 'done' ? 'done' : ''}`} key={it.id || it.url}
                 draggable={!it.live && !active(it.id) && s?.status !== 'done'}
-                title={!it.live ? '左の Walkman のアルバムへドラッグすると、そのアルバムに追加する曲としてダウンロードします' : undefined}
+                title={!it.live ? '左の Walkman のプレイリストへドラッグすると、そのプレイリストに追加する曲としてダウンロードします' : undefined}
                 onDragStart={e => {
                   e.dataTransfer.setData(VIDEO_MIME, JSON.stringify({ id: it.id, url: it.url, title: it.title }))
                   e.dataTransfer.effectAllowed = 'copy'

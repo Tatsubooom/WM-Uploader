@@ -75,3 +75,21 @@ func TestChapterTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestUploaderName(t *testing.T) {
+	cases := []struct {
+		in   Info
+		want string
+	}{
+		{Info{Channel: "YOASOBI", Uploader: "Ayase / YOASOBI"}, "YOASOBI"}, // YouTube: the channel
+		{Info{Channel: "Ado - Topic"}, "Ado"},                              // YouTube Music topic channel
+		{Info{Uploader: "ニコニコ太郎"}, "ニコニコ太郎"},                               // niconico user
+		{Info{Uploader: "X User", Artist: "Someone Else"}, "X User"},       // X: the account, not the tag
+		{Info{}, ""},
+	}
+	for _, c := range cases {
+		if got := c.in.UploaderName(); got != c.want {
+			t.Errorf("UploaderName(%+v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

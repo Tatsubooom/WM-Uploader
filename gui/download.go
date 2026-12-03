@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -29,14 +28,12 @@ type YtDlpStatus struct {
 	Installed bool   `json:"installed"`
 	Version   string `json:"version"`
 	Path      string `json:"path"`
-	Dir       string `json:"dir"` // download folder
 	Error     string `json:"error"`
 }
 
-// YtDlpStatus reports whether yt-dlp is installed, its version and the download folder.
+// YtDlpStatus reports whether yt-dlp is installed and its version.
 func (a *App) YtDlpStatus() YtDlpStatus {
 	var st YtDlpStatus
-	st.Dir, _ = source.DefaultDir()
 	y, err := source.Find()
 	if err != nil {
 		st.Error = err.Error()
@@ -110,10 +107,6 @@ func (a *App) Download(reqs []DownloadRequest) error {
 	if err != nil {
 		return err
 	}
-	dir, err := source.DefaultDir()
-	if err != nil {
-		return err
-	}
 	d := &a.dl
 	d.mu.Lock()
 	if d.ctx == nil || d.ctx.Err() != nil {
@@ -127,7 +120,7 @@ func (a *App) Download(reqs []DownloadRequest) error {
 	}
 	go func() {
 		for _, r := range reqs {
-			a.downloadOne(ctx, y, dir, r)
+			a.downloadOne(ctx, y, r)
 			d.mu.Lock()
 			d.pending--
 			d.mu.Unlock()
@@ -136,7 +129,9 @@ func (a *App) Download(reqs []DownloadRequest) error {
 	return nil
 }
 
-func (a *App) downloadOne(ctx context.Context, y *source.YtDlp, dir string, r DownloadRequest) {
+// downloadOne downloads into a temporary folder of its own (tempfiles.go): it is deleted when the
+// download is cancelled or fails, and otherwise when its songs leave the queue.
+func (a *App) downloadOne(ctx context.Context, y *source.YtDlp, r DownloadRequest) {
 	d := &a.dl
 	d.run.Lock()
 	defer d.run.Unlock()
@@ -144,10 +139,20 @@ func (a *App) downloadOne(ctx context.Context, y *source.YtDlp, dir string, r Do
 		a.emitDL(DownloadEvent{Key: r.Key, Status: "cancelled", Message: "取り消しました"})
 		return
 	}
+	dir, err := a.temp.newDir()
+	if err != nil {
+		a.emitDL(DownloadEvent{Key: r.Key, Status: "error", Message: err.Error()})
+		return
+	}
+	var ids []string
+	defer func() { a.temp.own(dir, r.Key, ids) }() // no items: the folder is deleted
 	a.emitDL(DownloadEvent{Key: r.Key, Status: "downloading", Fraction: -1})
 	res, err := y.Fetch(ctx, r.URL, dir, func(p source.Progress) {
 		a.emitDL(DownloadEvent{Key: r.Key, Status: "downloading", Fraction: p.Fraction})
 	})
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err() // cancelled while the files were being finished
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			a.emitDL(DownloadEvent{Key: r.Key, Status: "cancelled", Message: "取り消しました"})
@@ -199,9 +204,19 @@ func (a *App) downloadOne(ctx context.Context, y *source.YtDlp, dir string, r Do
 		}
 		items = append(items, it)
 	}
+	if ctx.Err() != nil {
+		a.emitDL(DownloadEvent{Key: r.Key, Status: "cancelled", Message: "取り消しました"})
+		return
+	}
 	if len(items) == 0 {
 		a.emitDL(DownloadEvent{Key: r.Key, Status: "error", Message: strings.Join(errs, "; ")})
 		return
+	}
+	for i := range items {
+		ids = append(ids, items[i].ID)
+		// every download has a folder of its own; the queue puts songs with the same playlist
+		// name into one group only when their Dir is the same
+		items[i].Dir = "download"
 	}
 	a.emitDL(DownloadEvent{Key: r.Key, Status: "done", Fraction: 1, Items: items})
 }
@@ -240,14 +255,25 @@ func (a *App) CancelDownloads() {
 	a.dl.mu.Unlock()
 }
 
-// OpenDownloadFolder shows the download folder in Explorer.
-func (a *App) OpenDownloadFolder() error {
-	dir, err := source.DefaultDir()
-	if err != nil {
-		return err
+// releaseDownloads frees the files of queue items that are transferred or removed from the queue.
+// A download whose songs are all gone is reported with a "download:released" event (its key), so
+// that the search result can be downloaded again.
+func (a *App) releaseDownloads(itemIDs ...string) {
+	for _, k := range a.temp.release(itemIDs...) {
+		runtime.EventsEmit(a.ctx, "download:released", k)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+}
+
+// wait waits up to timeout for the running download to stop.
+func (d *downloader) wait(timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		d.run.Lock()
+		d.run.Unlock()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
 	}
-	return exec.Command("explorer", dir).Start()
 }

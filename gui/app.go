@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -39,6 +40,7 @@ type App struct {
 	busy   atomic.Bool
 	nextID atomic.Int64
 	dl     downloader
+	temp   tempFiles // downloaded files waiting in the queue (tempfiles.go)
 	// prof is the profile of the player shown last (format plan, artist limit); generation 7 until one is opened.
 	prof core.Profile
 }
@@ -54,7 +56,17 @@ func (a *App) profile() core.Profile {
 	return a.prof
 }
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	go removeStale()
+}
+
+// shutdown stops the downloads and deletes the downloaded files.
+func (a *App) shutdown(context.Context) {
+	a.CancelDownloads()
+	a.dl.wait(10 * time.Second)
+	a.temp.removeAll()
+}
 
 // ---- devices / library ----
 
@@ -397,6 +409,7 @@ func (a *App) ClearCover(itemID string) {
 	delete(a.covers, itemID)
 	delete(a.origs, itemID)
 	a.mu.Unlock()
+	a.releaseDownloads(itemID) // removed from the queue: a downloaded song's files are not needed any more
 }
 
 // CheckArtist validates an artist name against the current player's limit; returns "" when valid.
@@ -542,6 +555,14 @@ func (a *App) Transfer(drive string, items []TransferItem) (string, error) {
 	if err := lib.DeleteOMA(removed); err != nil {
 		msg = append(msg, "削除した曲のファイルの一部を消せませんでした: "+err.Error())
 	}
+	// downloaded songs now on the player: their files are not needed any more
+	var sent []string
+	for i, r := range results {
+		if r.Err == nil {
+			sent = append(sent, items[i].ID)
+		}
+	}
+	a.releaseDownloads(sent...)
 	return strings.Join(msg, "。"), nil
 }
 

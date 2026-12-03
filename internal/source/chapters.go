@@ -40,11 +40,36 @@ func ChapterTitle(raw string) string {
 	return t
 }
 
+// SongChapters reports whether the chapters of a video look like separate songs (a medley, an
+// album or a live set). YouTube also gives chapters to single songs: the timestamps of a lyrics
+// list in the description become one chapter per line, and some videos have chapters for the
+// parts of a song (intro, verse, chorus). Those are not split.
+func (in *Info) SongChapters() bool {
+	cs := in.Chapters
+	if len(cs) < 2 {
+		return false
+	}
+	total := in.Duration
+	if last := cs[len(cs)-1].End; last > total {
+		total = last
+	}
+	if total < 6*60 || total/float64(len(cs)) < 60 {
+		return false
+	}
+	short := 0
+	for _, c := range cs {
+		if c.End > 0 && c.End-c.Start < 30 {
+			short++
+		}
+	}
+	return short*4 <= len(cs) // at most a quarter (an intro, an MC) is shorter than 30 s
+}
+
 // SplitChapters cuts d into one file per chapter (without re-encoding) in <id>_chapters next to it,
 // with the thumbnail copied as cover.jpg so every part gets the cover. It returns nil when the
-// video has fewer than two chapters. Parts already cut are reused.
+// chapters do not look like separate songs (SongChapters). Parts already cut are reused.
 func SplitChapters(ctx context.Context, d *Download) ([]Part, error) {
-	if d.Info == nil || len(d.Info.Chapters) < 2 {
+	if d.Info == nil || !d.Info.SongChapters() {
 		return nil, nil
 	}
 	base := strings.TrimSuffix(d.Audio, filepath.Ext(d.Audio))

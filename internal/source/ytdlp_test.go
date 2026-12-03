@@ -110,3 +110,32 @@ func TestCleanThumbnail(t *testing.T) {
 		t.Errorf("youtube: %q, want yt-dlp's choice", got)
 	}
 }
+
+func TestSongChapters(t *testing.T) {
+	// chapters of equal length n seconds each, total = len * n
+	even := func(count int, n float64) Info {
+		var cs []Chapter
+		for i := 0; i < count; i++ {
+			cs = append(cs, Chapter{Start: float64(i) * n, End: float64(i+1) * n})
+		}
+		return Info{Chapters: cs, Duration: float64(count) * n}
+	}
+	cases := []struct {
+		name string
+		in   Info
+		want bool
+	}{
+		{"no chapters", Info{Duration: 3600}, false},
+		{"album: 12 songs of 4 min", even(12, 240), true},
+		{"lyrics lines of 8 s in a 4 min song", even(30, 8), false},
+		{"lyrics lines of 8 s in a 10 min video", even(75, 8), false},
+		{"parts of a 5 min song", even(5, 60), false},
+		{"medley of 90 s parts", even(8, 90), true},
+		{"album with a short intro", Info{Duration: 1200, Chapters: []Chapter{{0, 20, "intro"}, {20, 400, "a"}, {400, 800, "b"}, {800, 1200, "c"}}}, true},
+	}
+	for _, c := range cases {
+		if got := c.in.SongChapters(); got != c.want {
+			t.Errorf("%s: SongChapters = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

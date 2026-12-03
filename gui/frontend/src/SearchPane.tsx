@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CancelDownloads, Download, OpenDownloadFolder, Search, SetCookiesBrowser, YtDlpStatus } from '../wailsjs/go/main/App'
+import { CancelDownloads, Download, Search, SetCookiesBrowser, YtDlpStatus } from '../wailsjs/go/main/App'
 import { main, source } from '../wailsjs/go/models'
 import { EventsOn } from '../wailsjs/runtime/runtime'
 import { VIDEO_MIME, fmtMs } from './util'
@@ -57,6 +57,14 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
     if (e.status === 'done' && e.items?.length) onDownloaded(e.items, e.key)
     if (e.status === 'error') onError(`ダウンロードに失敗しました: ${e.message}`)
   }), [onDownloaded, onError])
+  // the songs of a download were transferred or removed from the queue (their files are deleted):
+  // the result can be downloaded again
+  useEffect(() => EventsOn('download:released', (key: string) => {
+    setDl(d => {
+      const { [key]: _, ...rest } = d
+      return rest
+    })
+  }), [])
 
   const doSearch = async () => {
     if (!query.trim() || searching) return
@@ -105,7 +113,7 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
       </div>
       <div className="search-opts">
         <input value={album} placeholder="まとめるプレイリスト名（空欄ならプレイリストに入れない）" onChange={e => setAlbum(e.target.value)} />
-        <label className="check" title="メドレーや全曲動画などチャプターのある動画を、チャプターごとの曲に分けて 1 つのプレイリストにします（再エンコードなし）">
+        <label className="check" title="メドレーや全曲動画など、チャプターが曲ごとに分かれている動画を、チャプターごとの曲に分けて 1 つのプレイリストにします（再エンコードなし）。歌詞の行ごとや曲の部分ごとのチャプターは分けません">
           <input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} />
           チャプターで分割
         </label>
@@ -126,7 +134,7 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
             <div className="big">yt-dlp で曲を探してダウンロード</div>
             <div className="muted">YouTube・ニコニコ動画は曲名で検索できます。X はポストの URL を入れてください（動画の音声だけを取り出します）。</div>
             <div className="muted">検索結果を左の Walkman のプレイリストへドラッグすると、そのプレイリストに追加する曲としてダウンロードします。</div>
-            <div className="muted">取得した曲は転送キューに入ります。AAC 44.1kHz はそのまま、それ以外は AAC 320kbps に変換して転送します。サムネイルがジャケットになります。</div>
+            <div className="muted">取得した曲は転送キューに入ります。ダウンロードしたファイルは一時ファイルで、転送したとき・キューから外したとき・アプリを閉じたときに削除します。AAC 44.1kHz はそのまま、それ以外は AAC 320kbps に変換して転送します。サムネイルがジャケットになります。</div>
             <div className="muted small">X で「ログインが必要」と出るときは、下の「ログイン情報」でログイン済みのブラウザを選んでください（Chrome は起動中だと読めないことがあります。Firefox が確実です）。</div>
             <div className="muted">タイトルは動画の情報から決めます。キューで直してから転送してください。</div>
             <div className="muted small">ダウンロードしたものの扱いは、各サービスの利用規約と著作権の範囲で利用してください。</div>
@@ -184,7 +192,6 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
             </select>
           </label>
           <div className="spacer" />
-          <button className="link" onClick={() => OpenDownloadFolder().catch(e => onError(String(e)))} title={status.dir}>保存先を開く</button>
         </div>
       )}
     </div>

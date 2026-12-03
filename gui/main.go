@@ -25,6 +25,7 @@ func main() {
 		BackgroundColour: &options.RGBA{R: 246, G: 247, B: 249, A: 1},
 		OnStartup:        app.startup,
 		OnBeforeClose:    app.beforeClose,
+		OnShutdown:       app.shutdown,
 		// Files dropped on the window are delivered to the frontend (runtime.OnFileDrop) as paths.
 		DragAndDrop: &options.DragAndDrop{
 			EnableFileDrop:     true,

@@ -93,3 +93,20 @@ func TestUploaderName(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanThumbnail(t *testing.T) {
+	in := &Info{Extractor: "Niconico"}
+	for _, id := range []string{"url", "largeUrl", "player", "ogp"} {
+		in.Thumbnails = append(in.Thumbnails, struct {
+			ID  string `json:"id"`
+			URL string `json:"url"`
+		}{id, "u-" + id})
+	}
+	if got := in.cleanThumbnail(); got != "u-player" {
+		t.Errorf("niconico: %q, want the player thumbnail", got)
+	}
+	in.Extractor = "Youtube"
+	if got := in.cleanThumbnail(); got != "" {
+		t.Errorf("youtube: %q, want yt-dlp's choice", got)
+	}
+}

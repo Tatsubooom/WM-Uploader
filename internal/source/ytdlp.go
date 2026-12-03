@@ -8,12 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Tatsubooom/WM-Uploader/internal/artwork"
 )
@@ -234,6 +237,28 @@ type Info struct {
 	TrackNumber int       `json:"track_number"`
 	Chapters    []Chapter `json:"chapters"`
 	WebpageURL  string    `json:"webpage_url"`
+	Extractor   string    `json:"extractor_key"`
+	Thumbnails  []struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+	} `json:"thumbnails"`
+}
+
+// cleanThumbnail returns the URL of a plain thumbnail when the one yt-dlp saves has something
+// drawn over it, or "". niconico: yt-dlp takes the largest, the "ogp" picture made for link
+// previews (blurred background and a play button); "player" is the thumbnail itself.
+func (in *Info) cleanThumbnail() string {
+	if !strings.EqualFold(in.Extractor, "Niconico") {
+		return ""
+	}
+	for _, id := range []string{"player", "largeUrl", "middleUrl", "url"} {
+		for _, t := range in.Thumbnails {
+			if t.ID == id && t.URL != "" {
+				return t.URL
+			}
+		}
+	}
+	return ""
 }
 
 var (
@@ -431,6 +456,11 @@ func (y *YtDlp) Fetch(ctx context.Context, url, dir string, progress func(Progre
 			d.InfoJSON = base + ".info.json"
 			d.Info, _ = ReadInfo(d.InfoJSON)
 		}
+		if d.Info != nil {
+			if u := d.Info.cleanThumbnail(); u != "" {
+				replaceThumbnail(ctx, u, base+".jpg")
+			}
+		}
 		if _, err := os.Stat(base + ".jpg"); err == nil {
 			d.Thumbnail = base + ".jpg"
 			squareThumbnail(d.Thumbnail)
@@ -489,9 +519,51 @@ func squareThumbnail(path string) {
 		return
 	}
 	os.WriteFile(origPath(path), b, 0o644)
+	writeReplacing(path, out)
+}
+
+// writeReplacing replaces path with data through a temporary file. On Windows the rename fails
+// while another program (yt-dlp finishing, a virus scanner) still has the file open, so it is
+// retried for a few seconds; the temporary file never stays behind.
+func writeReplacing(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if os.WriteFile(tmp, out, 0o644) == nil {
-		os.Rename(tmp, path)
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	var err error
+	for i := 0; i < 30; i++ {
+		if err = os.Rename(tmp, path); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	os.Remove(tmp)
+	return err
+}
+
+// replaceThumbnail downloads url (any JPEG/PNG/WebP) and saves it as the JPEG thumbnail jpg.
+// Errors keep the thumbnail yt-dlp saved.
+func replaceThumbnail(ctx context.Context, url, jpg string) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, 20<<20))
+	if err != nil {
+		return
+	}
+	if out, err := artwork.ToJPEG(b, 92); err == nil {
+		writeReplacing(jpg, out)
 	}
 }
 

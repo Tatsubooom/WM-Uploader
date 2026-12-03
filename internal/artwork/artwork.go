@@ -71,6 +71,19 @@ func square(img image.Image, size int) *image.RGBA {
 	return dst
 }
 
+// ToJPEG re-encodes any JPEG/PNG/WebP picture as JPEG at its own size.
+func ToJPEG(src []byte, quality int) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(src))
+	if err != nil {
+		return nil, fmt.Errorf("artwork: %w", err)
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
 // PrepareFile is Prepare for a file on disk.
 func PrepareFile(path string, size, quality int) ([]byte, error) {
 	b, err := os.ReadFile(path)

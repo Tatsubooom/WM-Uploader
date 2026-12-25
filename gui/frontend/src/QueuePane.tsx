@@ -57,15 +57,7 @@ export default function QueuePane({ groups, setGroups, playlists, busy, dragging
     return (
       <div className="scroll">
         <div className={`dropzone ${dragging ? 'active' : ''}`}>
-          <div className="big">ここに曲やフォルダをドロップ</div>
-          <div className="muted">曲は 1 曲ずつ転送します。曲ごとにジャケットを付けられます。</div>
-          <div className="muted">フォルダや zip は、同じ名前の新しいプレイリストにまとまります。既存のプレイリストに入れるときは「追加先」で選ぶか、曲を左のプレイリストへドラッグしてください。</div>
-          <div className="muted">{limits.aac
-            ? 'YouTube の m4a（AAC）と 44.1kHz の MP3 はそのまま、それ以外は AAC 320kbps に変換して転送します。'
-            : '44.1kHz の MP3 はそのまま、それ以外（AAC を含む）は MP3 320kbps に変換して転送します。この機種は AAC を転送しません。'}</div>
-          <div className="muted">{limits.covers
-            ? 'ジャケットは埋め込み画像・同名の画像・cover.jpg を自動で使います。画像を曲のジャケットにドロップすると差し替えられます。'
-            : 'この機種はジャケットを表示できないので、画像は転送しません。'}</div>
+          <div className="big">曲をドロップ</div>
         </div>
       </div>
     )
@@ -84,7 +76,7 @@ export default function QueuePane({ groups, setGroups, playlists, busy, dragging
             data-cover-drop={limits.covers ? `grp:${g.gid}` : undefined}>
             <div className="qgroup-head">
               <select className="target" value={g.dest === 'pl' ? `pl:${g.uid}` : g.dest} disabled={busy}
-                title="転送した曲をどのプレイリストに入れるか"
+               
                 onChange={e => {
                   const v = e.target.value
                   if (v.startsWith('pl:')) {
@@ -104,7 +96,7 @@ export default function QueuePane({ groups, setGroups, playlists, busy, dragging
                 <span className={`count ${nameLen === 0 || nameLen > NAME_MAX ? 'over' : ''}`}>{nameLen}/{NAME_MAX}</span>
               </>}
               {g.dest === 'pl' && <span className="album-name grow">{groupLabel(g, playlists)}<span className="muted small"> に追加</span></span>}
-              {g.dest === 'none' && <span className="muted grow">曲だけを転送（プレイリストには入れません）</span>}
+              {g.dest === 'none' && <span className="muted grow">プレイリストなし</span>}
             </div>
             <div className="qgroup-sub row muted small">
               <span>{g.tracks.length} 曲・{fmtMs(ms)}</span>
@@ -113,7 +105,7 @@ export default function QueuePane({ groups, setGroups, playlists, busy, dragging
                 onKeyDown={e => { if (e.key === 'Enter') setArtist(ids, bulkArtist[g.gid] ?? '') }} />
               <button className="link" disabled={busy} onClick={() => setArtist(ids, bulkArtist[g.gid] ?? '')}>全曲に設定</button>
               <div className="spacer" />
-              <button className="link" disabled={busy} title="MusicBrainz で曲名・曲順・アーティスト・ジャケットを探す"
+              <button className="link" disabled={busy}
                 onClick={() => setMetaFor(g.gid)}>曲情報を検索</button>
               <button className="link" disabled={busy} onClick={() => g.tracks.forEach(onRemoveTrack)}>キューから外す</button>
             </div>
@@ -132,11 +124,11 @@ export default function QueuePane({ groups, setGroups, playlists, busy, dragging
                     onDragStart={e => { e.dataTransfer.setData(TRACK_MIME, t.id); e.dataTransfer.effectAllowed = 'move' }}
                     onDragOver={e => allowDrop(e, `${g.gid}:${i}`)}
                     onDrop={e => onDrop(e, g.gid, i)}>
-                    <span className="handle" title="ドラッグで並べ替え・別のプレイリストへ（左の Walkman のプレイリストにも落とせます）">⋮⋮</span>
+                    <span className="handle">⋮⋮</span>
                     <span className="no">{i + 1}</span>
                     {limits.covers && (
                       <button className="cover small" data-cover-drop={`q:${t.id}`} disabled={busy}
-                        title="クリックで画像を選択（画像をドロップしても変更できます）"
+                       
                         onClick={async () => {
                           const url = await ChooseCover(`cover:${t.id}`)
                           if (url) updateTrack(t.id, { coverKey: `cover:${t.id}`, coverUrl: url, crop: undefined })
@@ -185,7 +177,7 @@ export default function QueuePane({ groups, setGroups, playlists, busy, dragging
                         <button className="link" title="キューから外す" disabled={busy} onClick={() => onRemoveTrack(t)}>✕</button>
                       </div>
                       {limits.covers && c.key && (
-                        <button className="link" disabled={busy} title="拡大や位置を変えて、ジャケットにする部分を選びます"
+                        <button className="link" disabled={busy}
                           onClick={() => setCropFor(t.id)}>ジャケット調整</button>
                       )}
                     </div>
@@ -205,7 +197,6 @@ export default function QueuePane({ groups, setGroups, playlists, busy, dragging
           onError={onError} onClose={() => setCropFor('')}
           onDone={(url, crop) => { updateTrack(cropTrack.id, { coverKey: `cover:${cropTrack.id}`, coverUrl: url, crop }); setCropFor('') }} />
       )}
-      <div className="hint muted">曲は ⋮⋮ をドラッグして並べ替えたり、別のプレイリストや左の Walkman のプレイリストへ移したりできます。画像をプレイリストの枠にドロップすると、その全曲のジャケットになります。</div>
     </div>
   )
 }

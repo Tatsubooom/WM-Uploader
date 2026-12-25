@@ -39,7 +39,7 @@ const usage = `wmcli - NW-S706F 転送ツール
   wmcli restore [-d D:] NAME          バックアップから復元
   wmcli search  [-site youtube|nico] [-count N] 語句|URL
                 曲を検索（URL ならその動画・プレイリスト・ポストの中身。X は URL のみ）
-  wmcli fetch   [-o DIR] [-split] [-cookies firefox|edge|chrome] [-add [-d D:] [-artist A] [-album B]] URL|ID...
+  wmcli fetch   [-o DIR] [-split] [-login] [-add [-d D:] [-artist A] [-album B]] URL|ID...
                 yt-dlp で音声をダウンロード（m4a 優先、既定の保存先は Music\WM-Uploader）
                 -add: そのまま Walkman に転送（タイトルは動画の情報から、ジャケットはサムネイル）
 
@@ -65,7 +65,7 @@ func main() {
 	fetchAdd := fs.Bool("add", false, "fetch: ダウンロード後に Walkman へ転送")
 	split := fs.Bool("split", false, "fetch: チャプターのある動画を曲ごとに分ける")
 	site := fs.String("site", "youtube", "search: youtube / nico")
-	cookies := fs.String("cookies", "", "search/fetch: ログイン情報を使うブラウザ（X で必要なことがある）")
+	login := fs.Bool("login", false, "search/fetch: Firefox のログインを使う（X で必要なことがある）")
 	var edit core.TagEdit
 	strFlag := func(name string, dst **string) {
 		fs.Func(name, name+" を変更", func(v string) error { *dst = &v; return nil })
@@ -107,9 +107,9 @@ func main() {
 	case "restore":
 		err = withDevice(*drive, func(d *device.Device) error { return cmdRestore(d, fs.Args()) })
 	case "search":
-		err = cmdSearch(*site, strings.Join(fs.Args(), " "), *count, *cookies)
+		err = cmdSearch(*site, strings.Join(fs.Args(), " "), *count, *login)
 	case "fetch":
-		err = cmdFetch(fs.Args(), *outDir, *fetchAdd, *split, *drive, edit, *cookies)
+		err = cmdFetch(fs.Args(), *outDir, *fetchAdd, *split, *drive, edit, *login)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:

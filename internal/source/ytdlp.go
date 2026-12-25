@@ -27,9 +27,19 @@ var ErrNotInstalled = errors.New("yt-dlp が見つかりません（winget insta
 // YtDlp runs the yt-dlp executable at Path.
 type YtDlp struct {
 	Path string
-	// CookiesFrom is a browser name ("firefox", "edge", "chrome") whose login cookies yt-dlp uses
-	// (posts on X often need a login). "" = none.
-	CookiesFrom string
+	// Login makes yt-dlp use the login of Firefox (--cookies-from-browser firefox): the user's own
+	// lists and posts on X that need a login. Only Firefox: the Chromium browsers' cookies cannot
+	// be read by other programs on Windows (locked while the browser runs, and since Chrome 127
+	// encrypted for the browser only; 2026-12-26).
+	Login bool
+}
+
+// cookieHint explains yt-dlp's errors about reading Firefox's cookies.
+func cookieHint(msg string) string {
+	if strings.Contains(msg, "could not find firefox cookies database") || strings.Contains(msg, "firefox") && strings.Contains(msg, "cookies") {
+		return "Firefox のログイン情報を読めませんでした（" + msg + "）"
+	}
+	return msg
 }
 
 // Find looks up yt-dlp on PATH.
@@ -60,7 +70,10 @@ type Item struct {
 	Thumbnail string `json:"thumbnail"`
 	Live      bool   `json:"live"`  // live streams cannot be downloaded
 	Site      string `json:"site"`  // "youtube", "niconico", "x", or the yt-dlp extractor name
-	Count     int    `json:"count"` // number of files the URL gives (several videos in one X post)
+	Count     int    `json:"count"` // number of files the URL gives (several videos in one X post); videos in a list
+	// Kind is "list" for a playlist / mylist in the user's lists (opened with Library, not
+	// downloaded), "" for a video.
+	Kind string `json:"kind"`
 }
 
 type flatEntry struct {
@@ -443,7 +456,7 @@ func (y *YtDlp) Fetch(ctx context.Context, url, dir string, progress func(Progre
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("yt-dlp: %s", lastLine(stderr.String(), err))
+		return nil, fmt.Errorf("yt-dlp: %s", cookieHint(lastLine(stderr.String(), err)))
 	}
 	if len(files) == 0 {
 		return nil, errors.New("yt-dlp: ダウンロードしたファイルの場所が分かりませんでした")
@@ -471,8 +484,8 @@ func (y *YtDlp) Fetch(ctx context.Context, url, dir string, progress func(Progre
 }
 
 func (y *YtDlp) command(ctx context.Context, args ...string) *exec.Cmd {
-	if y.CookiesFrom != "" {
-		args = append([]string{"--cookies-from-browser", y.CookiesFrom}, args...)
+	if y.Login {
+		args = append([]string{"--cookies-from-browser", "firefox"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, y.Path, args...)
 	hideWindow(cmd)
@@ -490,7 +503,7 @@ func (y *YtDlp) run(ctx context.Context, args ...string) ([]byte, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("yt-dlp: %s", lastLine(stderr.String(), err))
+		return nil, fmt.Errorf("yt-dlp: %s", cookieHint(lastLine(stderr.String(), err)))
 	}
 	return out, nil
 }

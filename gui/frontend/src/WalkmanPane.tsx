@@ -45,7 +45,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
   const [over, setOver] = useState('') // drop target: "pl:<i>", "pl:<i>:<j>" or "loose"
   const [showAll, setShowAll] = useState(false)
 
-  if (!lib) return <div className="scroll"><div className="empty">Walkman をつなぐと、ここに曲とプレイリストが表示されます</div></div>
+  if (!lib) return <div className="scroll"><div className="empty">Walkman をつなぐ</div></div>
   const byId = new Map(lib.tracks.map(t => [t.id, t]))
   const pls = lib.playlists
   const inPl = new Set(pls.flatMap(p => p.tracks))
@@ -70,7 +70,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
     const dropKey = pl ? `pl:${pl.index}:${j}` : ''
     return (
       <div key={`${pl?.uid ?? 'x'}-${t.id}`} className={`track song ${over === dropKey && dropKey ? 'drop-before' : ''}`}
-        draggable={!busy} title="ドラッグでプレイリストへ追加・移動、並べ替え"
+        draggable={!busy}
         onDragStart={e => dragSongs(e, t.id, pl ? pl.index : -1)}
         onDragOver={pl ? e => {
           if (busy || !(has(e, DEV_TRACK_MIME) || has(e, TRACK_MIME))) return
@@ -88,7 +88,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
         <span className="handle">⋮⋮</span>
         <input type="checkbox" checked={selected.has(t.id)} onChange={e => toggle([t.id], e.target.checked)} />
         {limits.covers && (
-          <div className="song-cover" data-cover-drop={`song:${t.id}`} title="画像をドロップするとジャケットを変更できます">
+          <div className="song-cover" data-cover-drop={`song:${t.id}`}>
             {covers[t.id] ? <img src={covers[t.id]} alt="" /> : <span>♪</span>}
           </div>
         )}
@@ -100,8 +100,8 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
             <button className="link" title="上へ" disabled={busy || j === 0} onClick={() => ops.moveSongs(pl.index, pl.index, [t.id], j! - 1)}>↑</button>
             <button className="link" title="下へ" disabled={busy || j === pl.tracks.length - 1} onClick={() => ops.moveSongs(pl.index, pl.index, [t.id], j! + 2)}>↓</button>
           </>}
-          <button className="link" disabled={busy} onClick={() => onEdit(t)} title="曲名・アーティスト・ジャケットを変える、曲を削除する">編集</button>
-          {pl && <button className="link" title="プレイリストから外す（曲は Walkman に残ります）" disabled={busy}
+          <button className="link" disabled={busy} onClick={() => onEdit(t)}>編集</button>
+          {pl && <button className="link" disabled={busy}
             onClick={() => ops.setTracks(pl.index, pl.tracks.filter(x => x !== t.id))}>✕</button>}
         </div>
       </div>
@@ -112,7 +112,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
     <div className="scroll">
       {lib.grouped > 0 && (
         <div className="banner">
-          <span>アルバムにまとまっている曲が {lib.grouped} 曲あります。曲ごとにジャケットを付けるには、曲ごとに分けてください（アルバムは同じ名前・同じ曲順のプレイリストになります）。</span>
+          <span>アルバムの曲が {lib.grouped} 曲あります</span>
           <button className="small-btn" disabled={busy} onClick={onSplit}>曲ごとに分ける</button>
         </div>
       )}
@@ -174,7 +174,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
                 <div className="muted">
                   {p.tracks.length} 曲 ・ {fmtMs(p.lengthMs)}
                   {adds.length > 0 && ` ・ ＋${adds.length} 曲（転送待ち）`}
-                  {p.tracks.length === 0 && adds.length === 0 && ' ・ 曲がないと本体には表示されません'}
+                  {p.tracks.length === 0 && adds.length === 0 && ''}
                 </div>
               </div>
               <button className="ghost small-btn" disabled={busy} onClick={() => setRenaming({ i: p.index, name: p.name })}>名前</button>
@@ -188,7 +188,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
               return t ? row(t, { no: j + 1, pl: p, j }) : null
             })}
             {isOpen && adds.map((t, i) => (
-              <div className="track pending" key={t.id} title="転送キューにある曲です。「Walkman に転送」でこのプレイリストに入ります">
+              <div className="track pending" key={t.id}>
                 <span className="badge conv">転送待ち</span>
                 <span className="no">{p.tracks.length + i + 1}</span>
                 <span className="title">{t.title}<span className="muted"> ・ {t.artist || 'Unknown'}</span></span>
@@ -196,7 +196,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
               </div>
             ))}
             {isOpen && p.tracks.length === 0 && adds.length === 0 && (
-              <div className="muted pl-empty">曲をここへドラッグしてください（下の曲、転送キューの曲、検索結果）</div>
+              <div className="muted pl-empty">曲をドロップ</div>
             )}
           </div>
         )
@@ -220,7 +220,7 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
         <div className="album-head">
           <div className="album-meta">
             <div className="album-title">{showAll ? 'すべての曲' : 'プレイリストに入っていない曲'}</div>
-            <div className="muted">{loose.length} 曲{!showAll && pls.length > 0 ? ' ・ プレイリストの曲をここへドラッグすると、そのプレイリストから外します' : ''}</div>
+            <div className="muted">{loose.length} 曲{!showAll && pls.length > 0 ? '' : ''}</div>
           </div>
           <label className="check"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} />すべての曲</label>
           <input type="checkbox" title="すべて選択" disabled={loose.length === 0}
@@ -228,19 +228,14 @@ export default function WalkmanPane({ lib, covers, selected, setSelected, pendin
             onChange={e => toggle(loose.map(t => t.id), e.target.checked)} />
         </div>
         {loose.map(t => row(t, {}))}
-        {loose.length === 0 && <div className="muted pl-empty">{lib.tracks.length === 0 ? '曲は入っていません。右の転送キューに曲を入れて転送してください' : 'すべての曲がどれかのプレイリストに入っています'}</div>}
-      </div>
-      <div className="hint muted">
-        曲はプレイリストへドラッグすると追加（プレイリスト同士なら移動）、プレイリストの中では並べ替えられます。チェックした曲はまとめて動きます。
-        {limits.covers ? '画像を曲のジャケットにドロップすると、その曲のジャケットになります。' : ''}
-        変更は「Walkman に転送」を押すまで書き込みません。
+        {loose.length === 0 && <div className="muted pl-empty">{lib.tracks.length === 0 ? '曲がありません' : 'なし'}</div>}
       </div>
 
       {confirmDel && (
         <div className="modal-bg" onClick={() => setConfirmDel(null)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <h3>プレイリスト「{confirmDel.name}」を削除しますか？</h3>
-            <p className="muted">曲は Walkman に残ります。「Walkman に転送」を押したときに反映します。</p>
+            <p className="muted">曲は残ります</p>
             <div className="modal-actions">
               <div className="spacer" />
               <button className="ghost" onClick={() => setConfirmDel(null)}>キャンセル</button>

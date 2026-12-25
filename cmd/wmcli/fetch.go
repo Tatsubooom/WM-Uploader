@@ -19,12 +19,12 @@ func fmtSec(s int) string {
 	return fmt.Sprintf("%3d:%02d", s/60, s%60)
 }
 
-func cmdSearch(site, q string, n int, cookies string) error {
+func cmdSearch(site, q string, n int, login bool) error {
 	y, err := source.Find()
 	if err != nil {
 		return err
 	}
-	y.CookiesFrom = cookies
+	y.Login = login
 	if site == "nico" {
 		site = source.SiteNiconico
 	}
@@ -56,7 +56,7 @@ type fetched struct {
 	no                 int
 }
 
-func cmdFetch(args []string, dir string, add, split bool, drive string, edit core.TagEdit, cookies string) error {
+func cmdFetch(args []string, dir string, add, split bool, drive string, edit core.TagEdit, login bool) error {
 	if len(args) == 0 {
 		return fmt.Errorf("URL か動画 ID を指定してください")
 	}
@@ -64,7 +64,7 @@ func cmdFetch(args []string, dir string, add, split bool, drive string, edit cor
 	if err != nil {
 		return err
 	}
-	y.CookiesFrom = cookies
+	y.Login = login
 	if dir == "" {
 		if dir, err = source.DefaultDir(); err != nil {
 			return err

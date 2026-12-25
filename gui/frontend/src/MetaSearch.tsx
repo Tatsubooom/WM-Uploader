@@ -107,8 +107,8 @@ export default function MetaSearch({ group, onApply, onClose, onError }: Props) 
 
         {!picked && (
           <div className="editor-tracks meta-results">
-            {results === null && !searching && <div className="empty">アルバム名を入れて検索してください</div>}
-            {results?.length === 0 && <div className="empty">見つかりませんでした。表記を変えて試してください</div>}
+            {results === null && !searching && <div className="empty">アルバムを探す</div>}
+            {results?.length === 0 && <div className="empty">見つかりませんでした</div>}
             {results?.map(r => (
               <button key={r.id} className="meta-row" disabled={!!loading} onClick={() => pick(r)}>
                 <img src={r.thumb} alt="" loading="lazy" onError={e => { (e.target as HTMLImageElement).style.visibility = 'hidden' }} />

@@ -75,13 +75,13 @@ export default function SongEditor({ drive, track, cover: initialCover, onClose,
         <h3>曲を編集</h3>
         <div className="editor-top">
           {limits.covers ? <div className="editor-cover" data-cover-drop="editor">
-            <button className="cover huge" disabled={saving} title="クリックで画像を選択（画像をドロップしても変更できます）"
+            <button className="cover huge" disabled={saving}
               onClick={async () => { const p = await PickImage(); if (p) useImage(p) }}>
               {cover && !clearCover ? <img src={cover} alt="" /> : <span>ジャケット<br />なし</span>}
             </button>
             {newCover && !clearCover && <button className="link" disabled={saving} onClick={() => setCropping(true)}>画像を調整</button>}
             {cover && !clearCover && <button className="link" disabled={saving} onClick={() => { setClearCover(true); setNewCover(false) }}>画像を外す</button>}
-          </div> : <div className="editor-cover muted small">この機種は<br />ジャケットを<br />表示できません</div>}
+          </div> : <div className="editor-cover muted small">ジャケット<br />非対応</div>}
           <div className="editor-fields">
             <label>曲名
               <div className="row">
@@ -101,7 +101,7 @@ export default function SongEditor({ drive, track, cover: initialCover, onClose,
         <div className="modal-actions">
           {confirmDelete ? (
             <>
-              <span className="err">この曲を Walkman から削除します（「Walkman に転送」で反映）。</span>
+              <span className="err">この曲を削除します</span>
               <div className="spacer" />
               <button className="ghost" disabled={saving} onClick={() => setConfirmDelete(false)}>やめる</button>
               <button className="danger" disabled={saving} onClick={remove}>削除する</button>
@@ -115,7 +115,6 @@ export default function SongEditor({ drive, track, cover: initialCover, onClose,
             </>
           )}
         </div>
-        <div className="muted small">保存しても、すぐには Walkman に書き込みません。「Walkman に転送」を押したときに、ほかの変更とまとめて書き込みます。</div>
       </div>
       {cropping && (
         <CoverEditor srcKey={coverKey} dstKey={coverKey} initial={crop} onError={onError} onClose={() => setCropping(false)}

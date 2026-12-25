@@ -40,9 +40,6 @@ export default function GenPicker({ lib, onPick, onClose, busy }: Props) {
         {modelLabel(id)}（{SOURCE[id.source] ?? ''}{id.pid ? `、USB ${hex(id.vid)}:${hex(id.pid)}` : ''}）
       </p>
       {lib.genError && <p className="err">{lib.genError}</p>}
-      <p className="muted small">
-        世代によってデータベースの形式と使える機能が変わります。違う世代を選ぶと曲が再生されないことがあります（書き込む前に自動でバックアップします）。選んだ世代はこの Walkman 用に記憶します。
-      </p>
       <div className="gen-list">
         {choices.map(c => (
           <button key={c.gen} className={`gen-choice ${id.gen === c.gen ? 'on' : ''}`} disabled={busy} onClick={() => onPick(c.gen)}>
@@ -52,7 +49,7 @@ export default function GenPicker({ lib, onPick, onClose, busy }: Props) {
           </button>
         ))}
       </div>
-      <p className="muted small">第3世代以前（NW-HD3/HD5、NW-E10x〜E5xx など）は、転送に暗号化が必要なため対応していません。</p>
+      <p className="muted small">第3世代以前は非対応</p>
       <div className="modal-actions">
         {id.source === 'user' && <button className="link" disabled={busy} onClick={() => onPick(0)}>自動判定に戻す</button>}
         <div className="spacer" />

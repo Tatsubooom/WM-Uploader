@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +20,7 @@ type downloader struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	pending int
-	cookies string // browser for --cookies-from-browser
+	login   bool // use Firefox's login (source.YtDlp.Login)
 }
 
 type YtDlpStatus struct {
@@ -48,29 +47,37 @@ func (a *App) YtDlpStatus() YtDlpStatus {
 	return st
 }
 
-// ytdlp finds yt-dlp and applies the cookie setting.
+// ytdlp finds yt-dlp and applies the login setting.
 func (a *App) ytdlp() (*source.YtDlp, error) {
 	y, err := source.Find()
 	if err != nil {
 		return nil, err
 	}
 	a.dl.mu.Lock()
-	y.CookiesFrom = a.dl.cookies
+	y.Login = a.dl.login
 	a.dl.mu.Unlock()
 	return y, nil
 }
 
-// SetCookiesBrowser sets the browser whose login cookies yt-dlp uses ("" = none).
-func (a *App) SetCookiesBrowser(name string) error {
-	switch name {
-	case "", "firefox", "edge", "chrome", "brave", "opera", "vivaldi":
-	default:
-		return fmt.Errorf("対応していないブラウザです: %s", name)
-	}
+// SetLogin turns on or off the use of Firefox's login (the user's own lists, X posts that need a
+// login). Logging out also forgets the niconico login kept in memory.
+func (a *App) SetLogin(on bool) {
 	a.dl.mu.Lock()
-	a.dl.cookies = name
+	a.dl.login = on
 	a.dl.mu.Unlock()
-	return nil
+	if !on {
+		source.ForgetLogin()
+	}
+}
+
+// MyLists returns the user's lists on site ("youtube" / "niconico"): liked videos, watch later and
+// every playlist / mylist, each opened with Library. Used to check the login, too.
+func (a *App) MyLists(site string) ([]source.Item, error) {
+	y, err := a.ytdlp()
+	if err != nil {
+		return nil, err
+	}
+	return y.MyLists(a.ctx, site)
 }
 
 // Search searches site ("youtube" / "niconico") with words, or lists the entries of a URL
@@ -81,6 +88,16 @@ func (a *App) Search(site, query string, count int) ([]source.Item, error) {
 		return nil, err
 	}
 	return y.Search(a.ctx, site, query, count)
+}
+
+// Library reads a page (1-based) of one of the user's own lists (liked videos, watch later,
+// playlists / mylists; see source.Library) with Firefox's login.
+func (a *App) Library(list string, page int) (*source.LibraryPage, error) {
+	y, err := a.ytdlp()
+	if err != nil {
+		return nil, err
+	}
+	return y.Library(a.ctx, list, page)
 }
 
 type DownloadRequest struct {

@@ -156,7 +156,7 @@ export default function App() {
             .catch(e => notify('error', String(e)))
           return
         }
-        notify('error', '画像は、曲のジャケットの上にドロップしてください')
+        notify('error', '画像は曲のジャケットへ')
         return
       }
       const audio = paths.filter(p => !IMAGE_EXT.test(p))
@@ -205,8 +205,8 @@ export default function App() {
   const badSongs = pendingGroups.flatMap(g => g.tracks).filter(t => artistOver(t.artistWidth) || !t.title.trim()).length
   const badGroups = pendingGroups.filter(g => g.dest === 'new' && (!g.name.trim() || g.name.trim().length > NAME_MAX)
     || (g.dest === 'pl' && !playlists.some(p => p.uid === g.uid))).length
-  const problem = badSongs > 0 ? `アーティスト名が長すぎるか、曲名が空の曲が ${badSongs} 曲あります`
-    : badGroups > 0 ? `プレイリスト名が空・長すぎる、または追加先のプレイリストがないものが ${badGroups} 件あります` : ''
+  const problem = badSongs > 0 ? `アーティスト名か曲名を直してください（${badSongs} 曲）`
+    : badGroups > 0 ? `プレイリスト名か追加先を直してください（${badGroups} 件）` : ''
   // queued songs shown in the playlists on the player they go into
   const pendingInto = new Map<number, QTrack[]>()
   for (const g of pendingGroups) if (g.dest === 'pl') pendingInto.set(g.uid, [...(pendingInto.get(g.uid) ?? []), ...g.tracks])
@@ -226,7 +226,7 @@ export default function App() {
     setProgress({ done: 0, total: items.length, label: '準備中…' })
     try {
       const msg = await Transfer(drive, items)
-      notify('ok', `${msg}。抜くときは「ハードウェアの安全な取り外し」を使ってください。`)
+      notify('ok', msg)
       setShowChanges(false)
       await refreshLibrary(drive)
     } catch (e) {
@@ -293,7 +293,7 @@ export default function App() {
     dlTargets.current.set(v.id, { uid: p.uid, name: p.name })
     try {
       await Download([main.DownloadRequest.createFrom({ key: v.id, url: v.url, album: '', split })])
-      notify('ok', `「${v.title}」をダウンロードして、「${p.name}」に追加する曲として転送キューに入れます`)
+      notify('ok', `「${v.title}」を取得中`)
     } catch (e) {
       dlTargets.current.delete(v.id)
       notify('error', String(e))
@@ -301,7 +301,7 @@ export default function App() {
   }
   const split = () => setAsk({
     title: `アルバムの ${lib?.grouped ?? 0} 曲を曲ごとに分けますか？`,
-    text: 'アルバムにまとまっている曲を 1 曲ずつのアルバムにして、曲ごとにジャケットを付けられるようにします。元のアルバムは、同じ名前・同じ曲順のプレイリストになります。ジャケットは今のものを引き継ぎます。「Walkman に転送」を押すまで書き込みません。',
+    text: '',
     ok: '分ける',
     run: () => edit(() => SplitAlbums(drive), '曲ごとに分けました', []),
   })
@@ -311,13 +311,13 @@ export default function App() {
     if (changes.length === 0) { run(); return }
     setAsk({
       title: `書き込んでいない変更が ${changes.length} 件あります`,
-      text: `${what}と、まだ Walkman に書き込んでいない変更（削除・編集・プレイリストなど）は取り消されます。`,
+      text: `${what}と、未反映の変更は消えます`,
       ok: '変更を捨てて続ける', run,
     })
   }
   const discard = () => setAsk({
     title: `変更 ${changes.length} 件を取り消しますか？`,
-    text: 'まだ Walkman に書き込んでいない変更を捨てて、Walkman の今の内容を読み込み直します。転送キューはそのまま残ります。',
+    text: '',
     ok: '取り消す',
     run: async () => {
       try {
@@ -338,7 +338,7 @@ export default function App() {
       setGenOpen(false)
       await refreshLibrary(drive)
       if (queue.some(g => g.tracks.some(t => t.state !== 'done'))) {
-        notify('ok', '世代を変えました。キューにある曲の変換方法は、転送するときに新しい世代に合わせて決まります')
+        notify('ok', '世代を変えました')
       }
     } catch (e) {
       notify('error', String(e))
@@ -409,7 +409,6 @@ export default function App() {
             <div className="changes">
               <ol>{changes.map((c, i) => <li key={i}>{c}</li>)}</ol>
               <div className="row">
-                <span className="muted small">「Walkman に転送」を押すと、バックアップを取ってからまとめて書き込みます。</span>
                 <div className="spacer" />
                 <button className="small-btn danger" disabled={!!busy} onClick={discard}>すべて取り消す</button>
               </div>
@@ -457,12 +456,12 @@ export default function App() {
             <div className="spacer" />
             {dev && pendingCount > 0 && !progress && (
               <span className={`est ${tooBig ? 'err' : 'muted'}`}
-                title="変換後のサイズの見積もりです（ジャケットとファイルシステムの余白を含む）">
+               >
                 約 {fmtBytes(pendingBytes)}・{tooBig ? `${fmtBytes(-freeAfter)} 足りません` : `転送後の空き ${fmtBytes(freeAfter)}`}
               </span>
             )}
             <button className="primary" onClick={doTransfer}
-              title="バックアップを取ってから、転送キューの曲と未反映の変更をまとめて書き込みます"
+             
               disabled={!drive || !lib || !!lib.genError || (pendingCount === 0 && changes.length === 0) || !!problem || tooBig || !!busy}>
               Walkman に転送（{[pendingCount > 0 || changes.length === 0 ? `${pendingCount} 曲` : '', changes.length > 0 ? `変更 ${changes.length} 件` : ''].filter(Boolean).join('・')}）
             </button>
@@ -487,7 +486,6 @@ export default function App() {
         <div className="modal-bg" onClick={() => setConfirmDelete(false)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <h3>{selected.size} 曲を Walkman から削除しますか？</h3>
-            <p className="muted">「Walkman に転送」を押したときに削除します。それまでは「未反映の変更」から取り消せます。書き込む前に自動でバックアップを取ります。</p>
             <div className="modal-actions">
               <div className="spacer" />
               <button className="ghost" onClick={() => setConfirmDelete(false)}>キャンセル</button>
@@ -500,7 +498,7 @@ export default function App() {
         <div className="modal-bg" onClick={() => setAsk(null)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <h3>{ask.title}</h3>
-            <p className="muted">{ask.text}</p>
+            {ask.text && <p className="muted">{ask.text}</p>}
             <div className="modal-actions">
               <div className="spacer" />
               <button className="ghost" onClick={() => setAsk(null)}>キャンセル</button>

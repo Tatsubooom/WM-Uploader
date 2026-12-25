@@ -70,7 +70,6 @@ export default function CoverEditor({ srcKey, dstKey, initial, onDone, onClose, 
     <div className="modal-bg" onClick={e => { e.stopPropagation(); if (!saving) onClose() }}>
       <div className="modal crop" onClick={e => e.stopPropagation()}>
         <h3>ジャケットを調整</h3>
-        <p className="muted small">ドラッグで位置を、スライダーかホイールで拡大率を変えます。枠の中がジャケットになります。1 倍より小さくすると画像全体が入り、余白は黒になります。</p>
         <div className="crop-view" style={{ width: VIEW, height: VIEW }}
           onPointerDown={e => {
             (e.target as HTMLElement).setPointerCapture(e.pointerId)
@@ -93,7 +92,7 @@ export default function CoverEditor({ srcKey, dstKey, initial, onDone, onClose, 
           <input type="range" min={Math.log(MIN_ZOOM)} max={Math.log(MAX_ZOOM)} step={0.01} value={Math.log(zoom)}
             onChange={e => setView(full / Math.exp(Number(e.target.value)), cx, cy)} />
           <span className="muted small count">{zoom < 1 ? zoom.toFixed(2) : zoom.toFixed(1)}×</span>
-          <button className="link" title="画像全体が入る大きさ（余白は黒）"
+          <button className="link"
             onClick={() => setView(Math.max(img.width, img.height), img.width / 2, img.height / 2)}>全体</button>
           <button className="link" onClick={() => setView(full, img.width / 2, img.height / 2)}>元に戻す</button>
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CancelDownloads, Download, Search, SetCookiesBrowser, YtDlpStatus } from '../wailsjs/go/main/App'
+import { CancelDownloads, Download, Library, MyLists, Search, SetLogin, YtDlpStatus } from '../wailsjs/go/main/App'
 import { main, source } from '../wailsjs/go/models'
 import { EventsOn } from '../wailsjs/runtime/runtime'
 import { VIDEO_MIME, fmtMs } from './util'
@@ -12,10 +12,16 @@ type DownloadEvent = {
 
 type Site = 'youtube' | 'niconico' | 'x'
 const SITES: { id: Site; label: string; hint: string }[] = [
-  { id: 'youtube', label: 'YouTube', hint: '曲名・アーティスト名、または URL（動画・プレイリスト）' },
-  { id: 'niconico', label: 'ニコニコ', hint: '曲名・タグ、または URL（動画・マイリスト・シリーズ）' },
-  { id: 'x', label: 'X', hint: 'ポストの URL（X は検索できません）' },
+  { id: 'youtube', label: 'YouTube', hint: '曲を探す' },
+  { id: 'niconico', label: 'ニコニコ', hint: '曲を探す' },
+  { id: 'x', label: 'X', hint: 'ポストの URL' },
 ]
+
+/**
+ * A list being shown: "mine:<site>" (all of the user's lists), or one list (source.Library), and
+ * the list it was opened from.
+ */
+type Listing = { list: string; title: string; page: number; more: boolean; parent?: Listing; parentItems?: source.Item[] }
 
 /** Reads a per-viewer setting; storage can be unavailable. */
 function load(key: string, def: string) {
@@ -32,7 +38,11 @@ type Props = {
   onError: (msg: string) => void
 }
 
-/** Search YouTube (or open a video / playlist URL) with yt-dlp and download into the transfer queue. */
+/**
+ * Search YouTube / niconico (or open a URL) with yt-dlp and download into the transfer queue.
+ * "ログインする" uses Firefox's login (the only browser whose cookies yt-dlp can read on Windows) to
+ * show the user's own lists: liked videos, watch later, playlists / mylists.
+ */
 export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
   const [status, setStatus] = useState<main.YtDlpStatus | null>(null)
   const [query, setQuery] = useState('')
@@ -41,17 +51,17 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
   const [album, setAlbum] = useState('')
   const [dl, setDl] = useState<Record<string, DLState>>({})
   const [site, setSite] = useState<Site>(() => load('wmu.site', 'youtube') as Site)
-  const [cookies, setCookies] = useState(() => load('wmu.cookies', ''))
+  const [loggedIn, setLoggedIn] = useState(() => load('wmu.login', '') === '1')
   const [split, setSplit] = useState(() => load('wmu.split', '1') === '1')
+  const [listing, setListing] = useState<Listing | null>(null)
   useEffect(() => save('wmu.split', split ? '1' : '0'), [split])
+  useEffect(() => save('wmu.site', site), [site])
+  useEffect(() => {
+    save('wmu.login', loggedIn ? '1' : '')
+    SetLogin(loggedIn)
+  }, [loggedIn])
 
   useEffect(() => { YtDlpStatus().then(setStatus) }, [])
-  useEffect(() => {
-    save('wmu.cookies', cookies)
-    SetCookiesBrowser(cookies).catch(e => onError(String(e)))
-  }, [cookies, onError])
-  useEffect(() => save('wmu.site', site), [site])
-
   useEffect(() => EventsOn('download:progress', (e: DownloadEvent) => {
     setDl(d => ({ ...d, [e.key]: { status: e.status, fraction: e.fraction, message: e.message } }))
     if (e.status === 'done' && e.items?.length) onDownloaded(e.items, e.key)
@@ -66,16 +76,76 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
     })
   }), [])
 
-  const doSearch = async () => {
-    if (!query.trim() || searching) return
+  // runs a read of results, one at a time
+  const reading = async (f: () => Promise<void>) => {
+    if (searching) return
     setSearching(true)
     try {
-      setResults(await Search(site, query.trim(), 20))
+      await f()
     } catch (e) {
       onError(String(e))
     } finally {
       setSearching(false)
     }
+  }
+
+  const doSearch = () => {
+    if (!query.trim()) return
+    reading(async () => {
+      setResults(await Search(site, query.trim(), 20))
+      setListing(null)
+    })
+  }
+
+  // all of the user's lists on the current site
+  const showMine = () => reading(async () => {
+    const items = await MyLists(site)
+    setResults(items)
+    setListing({ list: `mine:${site}`, title: '自分のリスト', page: 1, more: false })
+  })
+  const login = () => reading(async () => {
+    await SetLogin(true)
+    if (site === 'x') { setLoggedIn(true); return } // X has no lists: the login is used for posts that need it
+    try {
+      const items = await MyLists(site)
+      setLoggedIn(true)
+      setResults(items)
+      setListing({ list: `mine:${site}`, title: '自分のリスト', page: 1, more: false })
+    } catch (e) {
+      await SetLogin(false)
+      throw e
+    }
+  })
+  const logout = () => {
+    setLoggedIn(false)
+    if (listing) {
+      setListing(null)
+      setResults(null)
+    }
+  }
+
+  // opens a list in the current one (page 1)
+  const openItem = (it: source.Item) => {
+    const list = it.id.includes(':') ? it.id : it.site === 'niconico' ? `niconico:mylist:${it.id}` : `youtube:playlist:${it.id}`
+    reading(async () => {
+      const p = await Library(list, 1)
+      setListing({ list, title: it.title, page: 1, more: p.more, parent: listing ?? undefined, parentItems: listing ? results ?? [] : undefined })
+      setResults(p.items)
+    })
+  }
+  const moreList = () => {
+    if (!listing) return
+    reading(async () => {
+      const p = await Library(listing.list, listing.page + 1)
+      const seen = new Set((results ?? []).map(it => it.id))
+      setResults(r => [...(r ?? []), ...p.items.filter(it => !seen.has(it.id))])
+      setListing({ ...listing, page: listing.page + 1, more: p.more })
+    })
+  }
+  const back = () => {
+    if (!listing?.parent) return
+    setResults(listing.parentItems ?? [])
+    setListing(listing.parent)
   }
 
   const active = (id: string) => ['waiting', 'downloading'].includes(dl[id]?.status ?? '')
@@ -92,7 +162,8 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
   }
 
   const running = Object.values(dl).some(s => s.status === 'waiting' || s.status === 'downloading')
-  const downloadable = (results ?? []).filter(it => !it.live && dl[it.id]?.status !== 'done' && !active(it.id))
+  const downloadable = (results ?? []).filter(it => !it.live && it.kind !== 'list' && dl[it.id]?.status !== 'done' && !active(it.id))
+  const hasLists = site === 'youtube' || site === 'niconico'
 
   return (
     <div className="search-pane" style={hidden ? { display: 'none' } : undefined}>
@@ -108,46 +179,77 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
           disabled={!status?.installed} />
         <button className="primary" onClick={doSearch}
           disabled={!status?.installed || searching || !query.trim() || (site === 'x' && !isURL)}>
-          {searching ? '検索中…' : isURL ? '開く' : '検索'}
+          {searching ? '…' : isURL ? '開く' : '検索'}
         </button>
       </div>
+      {status?.installed && (
+        <div className="my-lists">
+          {!loggedIn ? (
+            <button className="chip" disabled={searching} onClick={login}>ログインする</button>
+          ) : (
+            <>
+              {hasLists && (
+                <button className={`chip ${listing?.list === `mine:${site}` ? 'on' : ''}`} disabled={searching} onClick={showMine}>自分のリスト</button>
+              )}
+              <span className="muted small">Firefox でログイン中</span>
+              <button className="link" onClick={logout}>ログアウト</button>
+            </>
+          )}
+        </div>
+      )}
       <div className="search-opts">
-        <input value={album} placeholder="まとめるプレイリスト名（空欄ならプレイリストに入れない）" onChange={e => setAlbum(e.target.value)} />
-        <label className="check" title="メドレーや全曲動画など、チャプターが曲ごとに分かれている動画を、チャプターごとの曲に分けて 1 つのプレイリストにします（再エンコードなし）。歌詞の行ごとや曲の部分ごとのチャプターは分けません">
+        <input value={album} placeholder="プレイリスト名（任意）" onChange={e => setAlbum(e.target.value)} />
+        <label className="check">
           <input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} />
           チャプターで分割
         </label>
         {results && downloadable.length > 1 && (
-          <button className="small-btn" onClick={() => download(downloadable)}>表示中をすべて取得（{downloadable.length}）</button>
+          <button className="small-btn" onClick={() => download(downloadable)}>すべて取得（{downloadable.length}）</button>
         )}
         {running && <button className="small-btn danger" onClick={() => CancelDownloads()}>取り消し</button>}
       </div>
 
+      {listing && results && (
+        <div className="list-head">
+          {listing.parent && <button className="link" onClick={back}>← {listing.parent.title}</button>}
+          <b>{listing.title}</b>
+          {!listing.list.startsWith('mine:') && <span className="muted small">{results.length}{listing.more ? '+' : ''} 件</span>}
+        </div>
+      )}
       <div className="scroll">
         {!status ? null : !status.installed ? (
           <div className="empty">
-            <div>yt-dlp が見つかりません。</div>
-            <div className="small">PowerShell で <code>winget install yt-dlp.yt-dlp</code> を実行してから、アプリを起動し直してください。</div>
+            <div>yt-dlp がありません</div>
+            <div className="small"><code>winget install yt-dlp.yt-dlp</code></div>
           </div>
         ) : results === null ? (
           <div className="dropzone">
-            <div className="big">yt-dlp で曲を探してダウンロード</div>
-            <div className="muted">YouTube・ニコニコ動画は曲名で検索できます。X はポストの URL を入れてください（動画の音声だけを取り出します）。</div>
-            <div className="muted">検索結果を左の Walkman のプレイリストへドラッグすると、そのプレイリストに追加する曲としてダウンロードします。</div>
-            <div className="muted">取得した曲は転送キューに入ります。ダウンロードしたファイルは一時ファイルで、転送したとき・キューから外したとき・アプリを閉じたときに削除します。AAC 44.1kHz はそのまま、それ以外は AAC 320kbps に変換して転送します。サムネイルがジャケットになります。</div>
-            <div className="muted small">X で「ログインが必要」と出るときは、下の「ログイン情報」でログイン済みのブラウザを選んでください（Chrome は起動中だと読めないことがあります。Firefox が確実です）。</div>
-            <div className="muted">タイトルは動画の情報から決めます。キューで直してから転送してください。</div>
-            <div className="muted small">ダウンロードしたものの扱いは、各サービスの利用規約と著作権の範囲で利用してください。</div>
+            <div className="big">曲を探す</div>
           </div>
         ) : results.length === 0 ? (
-          <div className="empty">見つかりませんでした</div>
+          <div className="empty">{listing ? '空です' : '見つかりませんでした'}</div>
         ) : (
           results.map(it => {
             const s = dl[it.id]
+            if (it.kind === 'list') {
+              return (
+                <div className="result list-item" key={`list:${it.id}`} onDoubleClick={() => openItem(it)}>
+                  <div className="thumb">
+                    {it.thumbnail ? <img src={it.thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="list-icon">≡</span>}
+                  </div>
+                  <div className="result-meta">
+                    <div className="result-title" title={it.title}>{it.title || '(無題)'}</div>
+                    {it.count > 0 && <div className="muted small">{it.count} 本</div>}
+                  </div>
+                  <div className="result-action">
+                    <button className="small-btn" disabled={searching} onClick={() => openItem(it)}>開く</button>
+                  </div>
+                </div>
+              )
+            }
             return (
               <div className={`result ${s?.status === 'done' ? 'done' : ''}`} key={it.id || it.url}
                 draggable={!it.live && !active(it.id) && s?.status !== 'done'}
-                title={!it.live ? '左の Walkman のプレイリストへドラッグすると、そのプレイリストに追加する曲としてダウンロードします' : undefined}
                 onDragStart={e => {
                   e.dataTransfer.setData(VIDEO_MIME, JSON.stringify({ id: it.id, url: it.url, title: it.title }))
                   e.dataTransfer.effectAllowed = 'copy'
@@ -159,7 +261,7 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
                 <div className="result-meta">
                   <div className="result-title" title={it.title}>{it.title}</div>
                   <div className="muted small">
-                    {it.channel}{it.count > 1 ? `${it.channel ? '・' : ''}動画 ${it.count} 本（まとめて取得）` : ''}
+                    {it.channel}{it.count > 1 ? `${it.channel ? '・' : ''}動画 ${it.count} 本` : ''}
                   </div>
                   {s?.status === 'downloading' && (
                     <div className="dlbar"><div style={{ width: s.fraction >= 0 ? `${s.fraction * 100}%` : '15%' }} className={s.fraction < 0 ? 'indet' : ''} /></div>
@@ -177,20 +279,15 @@ export default function SearchPane({ hidden, onDownloaded, onError }: Props) {
             )
           })
         )}
+        {listing?.more && results && results.length > 0 && (
+          <div className="more-row">
+            <button className="small-btn" disabled={searching} onClick={moreList}>{searching ? '…' : 'さらに読み込む'}</button>
+          </div>
+        )}
       </div>
       {status?.installed && (
         <div className="search-foot muted small">
           <span>yt-dlp {status.version}</span>
-          <label className="cookie-opt" title="yt-dlp にブラウザのログイン情報（Cookie）を使わせます。X の一部のポストで必要です">
-            ログイン情報:
-            <select value={cookies} onChange={e => setCookies(e.target.value)}>
-              <option value="">使わない</option>
-              <option value="firefox">Firefox</option>
-              <option value="edge">Edge</option>
-              <option value="chrome">Chrome</option>
-              <option value="brave">Brave</option>
-            </select>
-          </label>
           <div className="spacer" />
         </div>
       )}
